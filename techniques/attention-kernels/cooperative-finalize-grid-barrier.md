@@ -13,6 +13,7 @@ summary: When the host can prove every split CTA of a split-KV attention grid is
   back to a last-CTA merge.
 hardware:
   - H200 (sm_90a)
+  - Radeon 8060S (gfx1151, Strix Halo RDNA3.5 APU)
 hardware_features:
   - atom.acq_rel.gpu / atom.add.release.gpu
   - ld.acquire.gpu polling with __nanosleep
@@ -26,6 +27,7 @@ model_features:
 models:
   - Muse Spark challenge model (Open Kernel Challenge attention board)
   - Muse Spark Open 816B-A42B NVFP4 (serving verify attention)
+  - Qwen4-35B-A3B (gfx1151, rejected fused decode kernel)
 bottleneck: latency/launch
 related:
   - software-grid-barrier-parity-counters
@@ -39,6 +41,7 @@ related:
   - pdl-edge-selection-co-residency
   - instruction-cache-hot-code-budget
   - split-kv-split-count-policy
+  - kfd-compute-queue-remap-stall-recovery
   - fused-split-merge-epilogue
 projects:
   - project: muse-kernel
@@ -65,6 +68,14 @@ projects:
     date: 2026-11-02
     result: attention-board +0.68% (vjeux 1102-020009-codex) did not transfer; cooperative grid barrier
       with all helpers M1 -.49%
+  - project: hipengine
+    status: rejected
+    date: 2026-12-27
+    result: >-
+      gfx1151 Qwen4-35B-A3B fused decode kernel used a software barrier across 320 workgroups
+      of 4 waves, all 1,280 wave slots. Beside a second server it hung in 3 of 3 rounds with
+      1,276 slots held and 0 packets retired in 12 s. Three separate launches gave the same
+      bits and passed 7 of 7 rounds; plain decode was 1-4% slower, drafted decode unchanged.
 lineage:
   origin: The spin merge (every resident CTA merges a slice after a counter) is original to the
     project's Muse kernel team (Dev 1, 2026-10-23), with its one-round batched load compared against
@@ -76,10 +87,12 @@ lineage:
     - vjeux (Christopher Chedeau, okc-2026)
     - lee101 (openkernels)
     - FlashInfer (merge-states comparison)
+    - shisa-ai/hipEngine contributors (shared-GPU deadlock evidence)
   confidence: high
   source_urls:
     - https://github.com/flashinfer-ai/flashinfer
     - https://github.com/lee101/openkernels
+    - https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46
     - https://github.com/vjeux/okc-2026
 ---
 
@@ -163,6 +176,11 @@ On short sliding grids the request has few splits and little to finalize, so one
 
 - Never spin on CTAs that may not be resident. Check occupancy for the exact kernel instance launched, not a sibling
   build with different registers or shared memory.
+- An occupancy query does not reserve the GPU. It says how many CTAs fit on an empty device, not how many fit beside
+  another queue or process. hipEngine's [fused Qwen4 decode kernel](https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46)
+  (a stage barrier, not an attention finalize) launched 320 workgroups of four waves to fill all 1,280 slots of a
+  gfx1151. A second server held a few slots, so one workgroup never started and the other 319 waited for it forever.
+  Use this pattern only when no other queue or process can take the slots. Otherwise, use separate launches.
 - Every CTA pays a polling round trip, and the barrier waits for the slowest split; if arrival spread dominates, a
   faster merge does not help.
 - Code presence costs: compiling `merge_row_cta` into the verify kernel, where it was unused, cost v16/v32 full +1.5% /
@@ -181,6 +199,7 @@ On short sliding grids the request has few splits and little to finalize, so one
 
 - [flashinfer-ai/flashinfer](<https://github.com/flashinfer-ai/flashinfer>)
 - [lee101/openkernels](<https://github.com/lee101/openkernels>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46>)
 - [vjeux/okc-2026](<https://github.com/vjeux/okc-2026>)
 
 ## Related techniques
@@ -196,6 +215,7 @@ On short sliding grids the request has few splits and little to finalize, so one
 - [Which PDL edges pay: grid size, token count and co-residency](<../launch-fusion/pdl-edge-selection-co-residency.md>)
 - [Instruction-cache budget: dead, cold and run-once code slows tuned kernels](<../low-level-gpu/instruction-cache-hot-code-budget.md>)
 - [Split count and rows-per-block sizing for split-KV attention](<./split-kv-split-count-policy.md>)
+- [Recover a stuck KFD compute queue by remapping the process's queues](<../hardware-os/kfd-compute-queue-remap-stall-recovery.md>)
 - [Fused split merge epilogue: inverse RoPE, output quant or output gate in the combine](<./fused-split-merge-epilogue.md>)
 
 <!-- END GENERATED REFERENCES -->

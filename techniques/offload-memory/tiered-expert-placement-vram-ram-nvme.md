@@ -130,7 +130,7 @@ lineage:
     - https://github.com/kvcache-ai/ktransformers/issues/2213
     - https://github.com/vincalkr/Strata-DSV4.1
     - https://x.com/k375u/status/2123778158914949446
-    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-packed-footprint-UoIKmWurkuys.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-unread-bf16-ptFhnL9441Of.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-shared-pool-14G2qXBnbbKQ.md
 ---
 
@@ -296,7 +296,7 @@ dsx later reached 28-37 tok/s on 2x3090 + 128 GB DDR4. Contexts and evals differ
 - [Support for Deepseek V4.1 Flash](<https://github.com/kvcache-ai/ktransformers/issues/2213>)
 - [vincalkr/Almond](<https://github.com/vincalkr/Strata-DSV4.1>)
 - [Post by @k375u](<https://x.com/k375u/status/2123778158914949446>)
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-packed-footprint-UoIKmWurkuys.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-shared-pool-14G2qXBnbbKQ.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-unread-bf16-ptFhnL9441Of.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-shared-pool-14G2qXBnbbKQ.md>)
 
 ## Related techniques
 

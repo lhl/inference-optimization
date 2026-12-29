@@ -10,8 +10,7 @@ summary: On Radeon 8060S (gfx1151), a single-process 128K prefill can stop retir
   rather than eliminating it, so keep an explicit queue policy with process-level provenance, use
   the qualified per-layer host-drain or conservative kernel-isolation containment paths only as
   explicit slower options, and constrain published long-context rows while the stack bug is open.
-  A watchdog freed 83 of 83 reproduced stalls by remapping the process's compute queues,
-  but a later two-server hang persisted through 121 remaps.
+  A watchdog freed 83 of 83 reproduced stalls by remapping the process's compute queues.
 hardware:
   - Radeon 8060S (gfx1151)
 hardware_features:
@@ -62,6 +61,7 @@ lineage:
     - https://github.com/ROCm/ROCm/issues/6437
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-queue-remap-IzGPpG8ItO9E.md
     - https://github.com/shisa-ai/hipEngine/commit/a400b31e52
+    - https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46
 ---
 
 ## What it does
@@ -165,14 +165,19 @@ claims, and use the containment path as an explicit operator choice.
 - Upstream references describe the gfx11 queue-retirement class as still under development; check
   the issue and firmware/stack versions before revisiting the hazard or removing containment.
 - The [KFD queue-remap watchdog](<./kfd-compute-queue-remap-stall-recovery.md>) can
-  free a blocked call without resubmitting it. A later two-server hang persisted through
-  121 remaps. Keep monitoring progress and testing repeated long prefills.
+  free a blocked call without resubmitting it. Keep monitoring progress and testing
+  repeated long prefills.
+- Do not count every hang as this hazard. A later two-server hang that
+  [121 remaps did not free](https://github.com/shisa-ai/hipEngine/commit/a400b31e52) was
+  [traced to a fused Qwen4 kernel](https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46)
+  that waited for its own unstarted workgroups. Removing that kernel fixed the hang. The
+  queue stall described here is a separate problem and is still open.
 
 <!-- BEGIN GENERATED REFERENCES -->
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/DEBUG-GFX1151-STALL.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/BENCHMARK-HARNESS-NOTES.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-queue-remap-IzGPpG8ItO9E.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/commit/a400b31e52>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/DEBUG-GFX1151-STALL.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/BENCHMARK-HARNESS-NOTES.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-queue-remap-IzGPpG8ItO9E.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/commit/a400b31e52>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46>)
 - [github.com/rocm/rocm/issues/6437](<https://github.com/ROCm/ROCm/issues/6437>)
 
 ## Related techniques

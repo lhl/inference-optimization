@@ -43,8 +43,9 @@ projects:
       power-of-two scale per row and head, and local-memory panels. Dense
       occupancy cases 512x3072x16384, 512x16384x3072 and 4096x3072x1536 fell from 1.59 / 1.41
       / 1.75 ms to 1.24 / 1.24 / 0.96 ms; whole 4,096-token prefill 949 -> 1,009 tok/s.
-      Router FP32-to-FP16 conversion above 32 rows: 4,096 rows 0.82 -> 0.44 ms, 1,024
-      0.41 -> 0.16 ms, 512 0.40 -> 0.15 ms.
+      Router FP16 weight copy above 32 rows, product alone without the copy: 4,096 rows
+      0.82 -> 0.44 ms, 1,024 0.41 -> 0.16 ms, 512 0.40 -> 0.15 ms. Whole prompts:
+      512 tokens 803 -> 819, 4,096 1,160 -> 1,166, 16,384 1,119 -> 1,126 tok/s.
   - project: hipengine
     status: default
     date: 2026-12-27
@@ -103,7 +104,8 @@ kernel handles small products that would leave most of a dense tile empty.
   tile ordering and a 144-register limit (ten waves per SIMD). It did not isolate the cap.
 - **Router conversion.** Above 32 rows, the router's FP32 weights are converted to FP16
   before the dense product; at 32 or fewer rows the kernel reads FP32 weights directly. The 4,096-row router product
-  fell from 0.82 to 0.44 ms.
+  fell from 0.82 to 0.44 ms, [not counting the copy](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-router-halves-jmOzpyTZ1naX.md).
+  Whole 4,096-token prefill rose only from 1,160 to 1,166 tok/s.
 - **Few-row tail kernel.** A wave covers 16 columns and up to 32 rows. Dispatch uses this
   kernel for at most 32 rows or, for panel weights, at most 24 dense tiles across heads.
 - **Joined projections.** For the last full piece and tail of the same prompt, read the
@@ -125,7 +127,8 @@ Measured on a Radeon 8060S (`gfx1151`) with Hy4.1 Flash INT4.
 |---|---:|---:|
 | Dense 512x3072x16384 / 512x16384x3072 / 4096x3072x1536 | 1.59 / 1.41 / 1.75 ms | 1.24 / 1.24 / 0.96 ms |
 | Whole 4,096-token prefill | 949 tok/s | 1,009 tok/s |
-| Router 4,096 / 1,024 / 512 rows | 0.82 / 0.41 / 0.40 ms | 0.44 / 0.16 / 0.15 ms |
+| Router product without the FP16 copy, 4,096 / 1,024 / 512 rows | 0.82 / 0.41 / 0.40 ms | 0.44 / 0.16 / 0.15 ms |
+| Whole 512 / 4,096 / 16,384 prefill with the router change | 803 / 1,160 / 1,119 tok/s | 819 / 1,166 / 1,126 tok/s |
 | 3072x16384 at 1 / 128 / 512 rows | 0.66 / 1.33 / 1.31 ms | 0.31 / 0.48 / 2.03 ms |
 | Prompt with 1 / 9 / 128 new tokens | 120 / 182 / 424 ms | 95 / 158 / 393 ms |
 

@@ -51,7 +51,8 @@ projects:
       1.50/2.25 ms; whole 4,096-token prefill 1,018 -> 1,050 tok/s. Window 1.50 -> 1.23 ->
       1.10 ms; whole 4,096 1,085 -> 1,102 tok/s, 16,384 1,055 -> 1,079 tok/s. Selected-history
       streaming 3.73 -> 2.92 -> 2.69 ms; whole 4,096 1,049 -> 1,069 tok/s, 16,384 1,034
-      tok/s. Selected four tiles, interleaved and 10-12-wave variants were rejected.
+      tok/s (no baseline reported). Four tiles with interleaved rows was about 5% faster
+      (2.74 -> 2.61 ms) but rejected as too small a gain; 10-12-wave variants were slower.
   - project: hipengine
     status: default
     date: 2026-12-27
@@ -144,7 +145,8 @@ Measured on a Radeon 8060S (`gfx1151`) with Hy4.1 Flash INT4.
 | Window attention (successive variants) | 1.50 ms | 1.23 -> 1.10 ms |
 | Whole 4,096 / 16,384 prefill with window changes | 1,085 / 1,055 tok/s | 1,102 / 1,079 tok/s |
 | Selected-history attention | 3.73 ms | 2.92 -> 2.69 ms |
-| Whole 4,096 / 16,384 prefill with selected-history changes | 1,049 / 1,034 tok/s | 1,069 / 1,034 tok/s |
+| Whole 4,096-token prefill with selected-history changes | 1,049 tok/s | 1,069 tok/s |
+| Whole 16,384-token prefill with selected-history changes | not reported | 1,034 tok/s |
 | 4,105 / 16,393-token prefill with sparse global start | 405.8 / 318.6 tok/s | 407.5 / 360.9 tok/s |
 
 The selected-history comparison used 512 queries at 16K depth with groups selected by
@@ -159,9 +161,12 @@ combining the two took 2.69 ms. The whole-prompt results also include other stag
 - **All lanes must supply operands.** Loading FP16 WMMA inputs only in the lower 16
   lanes produced NaNs. The instruction reads all 32 lanes, even when fragments look
   redundant.
-- **Selected-history variants interact.** Four-tile, interleaved and 10-12-wave variants were
-  slower than the streaming selected-history kernel. Re-measure combinations rather than
-  composing independently.
+- **Selected-history variants interact.** In a [later kernel-only test](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-selected-four-tiles-VJFiM7.md),
+  the shipped kernel took 2.74 ms. Four key tiles per wave took 3.05 ms and interleaved
+  history rows 2.76 ms, but both together took 2.61 ms. hipEngine rejected the combination
+  because it saved 5% of a stage that is 6% of the prompt. In the
+  earlier streaming test, limits of 10 and 12 waves were slower (3.97 and 4.76 ms) and
+  spilled registers. Measure combinations directly.
 - **Check masked data as well as scores.** Zero out unused value rows when scratch
   may be uninitialized. A zero probability multiplied by a NaN still produces a NaN.
 - **No score matrix means no cheap re-read.** If a later stage needs the full attention

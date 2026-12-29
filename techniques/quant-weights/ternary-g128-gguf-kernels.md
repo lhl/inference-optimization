@@ -11,7 +11,7 @@ summary: >-
   dot products and a sum correction, sharing a wave across 4 or 8 output rows for expert formats.
   Prefill runs int8 matrix-unit tiles from the same format and switches to BF16 panel
   expansion from 1,024 rows. On gfx1151 expert decode reached 182-205 GB/s and dense prefill
-  35.6 TFLOP/s with zero scratch.
+  35.6 TFLOP/s in an ablation harness with zero scratch.
 hardware:
   - Radeon 8060S (gfx1151, Strix Halo RDNA3.5 APU)
 hardware_features:
@@ -59,10 +59,11 @@ projects:
       chunks in registers; 4,096 rows dense 31 -> 33 TFLOP/s, expert up 17.5 -> 19.3, expert
       down 22.9 -> 27.1 TFLOP/s; 256 tokens expert up 2.6 -> 5.5 TFLOP/s. Constant loop indices
       when storing results kept float accumulators in registers: U27_1 30720x5632 at 4,096
-      rows 17.0 -> 35.6 TFLOP/s and scratch 272 -> 0 bytes. Unpacking to BF16 panels and
+      rows 17.0 -> 35.6 TFLOP/s in the ablation harness and scratch 272 -> 0 bytes. Unpacking to BF16 panels and
       running the BF16 panel product wins from 1,024 rows: 512 rows int8 5.2 ms vs BF16
       5.8 ms, 1,024 rows 10.4 vs 9.3 ms, 4,096 rows 41.4 vs 30.8 ms. Expert tile128 raised
-      up 17.5 -> 27.6 and down 24.0 -> 32.7 TFLOP/s; tile256 was 5% slower and per-tile-size
+      up 17.5 -> 27.6 and down 24.0 -> 32.7 TFLOP/s under the same background load, and took
+      two expert blocks 177 -> 143 ms without load; tile256 was 5% slower and per-tile-size
       split kernels 3% slower on real routes.
 lineage:
   origin: >-
@@ -126,13 +127,14 @@ T16 copy, described in [t16-output-tile-gguf-replacement-layout](<./t16-output-t
   group's sum into the FP32 accumulator. Constant loop
   indices when storing results keep the float accumulators in registers: the dense
   30,720 x 5,632 case reaches 35.6 TFLOP/s with zero scratch instead of 17.0 TFLOP/s with
-  272 bytes of scratch.
+  272 bytes of scratch, both in the ablation harness.
 - **BF16 panel threshold.** Below 1,024 rows the int8 path is faster; from 1,024 rows,
   unpacking the matrix to BF16 panels and running the BF16 panel product wins (4,096 rows:
   30.8 ms vs 41.4 ms). The expansion is per launch and does not replace the packed weights.
 - **Routed expert tiles.** Routed prefill groups token-expert pairs into sorted tiles of up
   to 128 rows; tiles of up to 64 or 32 rows cover 256 or 512 output columns per group. This
-  raised expert up 17.5 -> 27.6 and down 24.0 -> 32.7 TFLOP/s. A 256-row tile and one kernel
+  raised expert up 17.5 -> 27.6 and down 24.0 -> 32.7 TFLOP/s, both under the same background
+  load. Without load, two expert blocks fell from 177 to 143 ms. A 256-row tile and one kernel
   per tile size were slower on real routes.
 
 ## Why it fits the hardware and the model
@@ -151,7 +153,8 @@ dense format differ enough that row-sharing and tile choices are selected per fo
 ## Results
 
 Measured on a Radeon 8060S (`gfx1151`) with NemoChonk Flash 422B shapes or the
-TernaryNet GGUF, as noted. Expert bandwidth used random weights.
+TernaryNet GGUF, as noted. The decode bandwidth and
+prefill kernel rows used random weights.
 
 | Measurement | Before | After |
 |---|---:|---:|
@@ -159,8 +162,9 @@ TernaryNet GGUF, as noted. Expert bandwidth used random weights.
 | U9_2 expert up decode bandwidth | 155 GB/s | 182 GB/s |
 | Dense decode step, 2/4/6/8 requests | 97.3/119.3/144.3/167.4 ms | 74.1/95.5/123.5/162.6 ms |
 | Dense decode step, 8 requests with 4-row waves | 162.6 ms | 149.9 ms |
-| Dense U27_1 30,720 x 5,632 prefill at 4,096 rows | 17.0 TFLOP/s, 272 B scratch | 35.6 TFLOP/s, 0 B scratch |
-| Expert up / down prefill at 4,096 rows (tile128) | 17.5 / 24.0 TFLOP/s | 27.6 / 32.7 TFLOP/s |
+| Dense U27_1 30,720 x 5,632 prefill at 4,096 rows (ablation harness) | 17.0 TFLOP/s, 272 B scratch | 35.6 TFLOP/s, 0 B scratch |
+| T3_2 expert up / down prefill, 4,096 tokens (tile128, same background load) | 17.5 / 24.0 TFLOP/s | 27.6 / 32.7 TFLOP/s |
+| Two expert blocks (tile128, no load) | 177 ms | 143 ms |
 | 4,096-row U27_1 int8 vs BF16 panel | 41.4 ms int8 | 30.8 ms BF16 |
 
 The [real GGUF model card](https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK-FLASH.md)

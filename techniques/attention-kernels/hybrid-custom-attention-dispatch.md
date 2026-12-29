@@ -54,7 +54,8 @@ projects:
       gfx1151 Qwen3.8-27B Q4_K_M resumed prefill: pick AOTriton by attended context
       (start + rows >= 512) instead of chunk rows. Best of 2-3 with LM head, 5,500 held; 8 rows 647 -> 271 ms, 64 rows 2,693 -> 307, 256 rows 9,802 -> 512; final-token
       KL 1e-9 to 4.5e-4, top-1 30/30. A single short BF16 request below 512 uses slot-local WMMA
-      flash: 50 tokens 126.8 -> 123.6 ms, 250 269.4 -> 247.5, 490 478.3 -> 386.8.
+      flash (Qwen3.6-35B-A3B UD-Q4_K_M, server prefill, interleaved, median of 10): 50 tokens
+      126.8 -> 123.6 ms, 250 269.4 -> 247.5, 490 478.3 -> 386.8.
 lineage:
   origin: PostTrainLLM's Open Kernel Challenge attention submission (public repo posttrainllm), which
     documents the narrow-dispatch rule; the same pattern appears in ScrashOff's OKC
@@ -73,6 +74,7 @@ lineage:
     - https://github.com/shisa-ai/hipEngine
     - https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/PREFILL.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-prefill-short-chunk-attention-Oie49o0unDoO.md
+    - https://github.com/shisa-ai/hipEngine/commit/2d6409314
 ---
 
 ## What it does
@@ -169,7 +171,7 @@ team noted that its own weak shapes were the same long-context verify class.
 - [PostTrainLLM/posttrainllm](<https://github.com/PostTrainLLM/posttrainllm>)
 - [ScrashOff/okc-muse-kernels](<https://github.com/ScrashOff/okc-muse-kernels>)
 - [syv-ai/HyperQwen](<https://github.com/syv-ai/HyperQwen>)
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/PREFILL.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-prefill-short-chunk-attention-Oie49o0unDoO.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/PREFILL.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-prefill-short-chunk-attention-Oie49o0unDoO.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/commit/2d6409314>)
 
 ## Related techniques
 
