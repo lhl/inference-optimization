@@ -89,11 +89,12 @@ projects:
     status: default
     date: 2026-12-26
     result: >-
-      NemoChonk gfx1100 packed-only G32 storage reduced 16 -> 9 spilled banks, MTP
-      11.918 -> 10.575 ms/token, AR 14.613 -> 13.287. A shared device slot pool then moved
-      9 spilled banks x 123 slots to 14 banks sharing 3,672 slots, MTP 10.575 -> 9.113,
-      AR 13.287 -> 12.212, median first token 355 -> 138 ms; see
-      shared-expert-slot-pool-across-spilled-banks.
+      W7900 NemoChonk Nano: keeping only packed G32 target projections and moving the
+      BF16 embedding table to pinned RAM reduced spilled banks from 16 to 9. MTP fell
+      from 11.918 to 10.575 ms/token and plain decode from 14.613 to 13.287. Replacing
+      nine caches of 123 slots with 3,672 slots shared across 14 spilled banks then
+      cut MTP to 9.113 and plain decode to 12.212 ms/token. Median time to first token
+      fell from 355 to 138 ms.
 lineage:
   origin: "The per-tier cost model and the rule 'every expert in VRAM or RAM, size the quant to fit'
     are dsx's own (FINDINGS section 3, written by the project's dsx sessions). Hot/cold placement by
@@ -216,6 +217,13 @@ bandwidth, so the GPU never waits on a PCIe copy for a cold expert. The plan sto
 hold the non-VRAM experts: then some experts fall to disk and that tier sets the speed.
 
 ## Results
+
+**Spilling more banks to make room for slots.** The [NemoChonk storage change](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-unread-bf16-ptFhnL9441Of.md)
+freed VRAM by removing unused copies of aligned projections and moving embeddings
+to the host when experts spilled. In an 18-prompt comparison, the baseline ran once
+and the new build ran three times. Both plain and drafted outputs matched. A later
+[shared slot pool](<./shared-expert-slot-pool-across-spilled-banks.md>) moved more
+banks to the host so frequently used experts could occupy more of the device.
 
 | Project | Setup | Measurement |
 |---|---|---|

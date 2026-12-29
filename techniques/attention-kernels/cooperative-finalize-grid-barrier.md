@@ -73,8 +73,9 @@ projects:
     date: 2026-12-27
     result: >-
       gfx1151 Qwen4-35B-A3B fused decode kernel used a software barrier across 320 workgroups
-      of 4 waves, all 1,280 wave slots. Beside a second server it hung in 3 of 3 rounds with
-      1,276 slots held and 0 packets retired in 12 s. Three separate launches gave the same
+      of 4 waves, requiring all 1,280 wave slots. It hung in all three rounds beside a second
+      server. In round three, 1,276 slots were occupied by Qwen4 and its queue retired no
+      packets in 12 s. Three separate launches gave the same
       bits and passed 7 of 7 rounds; plain decode was 1-4% slower, drafted decode unchanged.
 lineage:
   origin: The spin merge (every resident CTA merges a slice after a counter) is original to the
@@ -103,11 +104,10 @@ Split-KV attention at batch 1 runs one request over many CTAs (64-256 on an 80K-
 last-arriver pattern the CTA that arrives last on a counter does all of that for the whole request: it reads tens of
 KB of partials through one SM as a chain of dependent L2 round trips (~0.3-0.55 us each) and is the call's tail.
 
-If every CTA of the grid is resident at once, there is a better split of work: every CTA publishes its partial,
-waits at a software grid barrier, and then finalizes its own slice of the output rows. The merge becomes as parallel
-as the attention itself. The catch is correctness: a CTA spinning on a barrier that waits for a CTA which has not been
-scheduled yet deadlocks. So the host must prove co-residency from occupancy, and the kernel falls back to the
-last-CTA merge when it cannot.
+When every CTA can run at once, each publishes its partial, waits at a software grid barrier, then finalizes
+its own slice of the output. If the waiting CTAs occupy the slots needed by a CTA that has not started, the grid
+deadlocks. Occupancy gives an upper bound on capacity. Use a last-CTA merge or a separate launch unless the
+execution environment guarantees that all participants can run together.
 
 ## How it works
 
@@ -136,8 +136,8 @@ generations:
 5. `SPIN_CHECK` traps after 2^24 polls. It is an iteration count; reading `%globaltimer` per poll slowed the barriers
    about 1%.
 
-The host enables it only where it helps and is safe: not with clusters, only for non-flat grids with at least 64
-splits and `n_splits * B * pairs <= 2 * num_SMs` (flat q_len 8 grids use a grid-wide variant), because "the short
+The host excludes clusters and requires at least 64 splits and `n_splits * B * pairs <= 2 * num_SMs` for
+non-flat grids (flat q_len 8 grids use a grid-wide variant), because "the short
 sliding grids finalize faster in one CTA". After choosing the final kernel instance (generic, one-tile, or
 speculative-length build), it re-checks that instance's occupancy x SM count against the grid size and falls back to
 the plain build if the grid would not fit: "the instance actually launched must hold the whole grid, else its grid
@@ -176,11 +176,10 @@ On short sliding grids the request has few splits and little to finalize, so one
 
 - Never spin on CTAs that may not be resident. Check occupancy for the exact kernel instance launched, not a sibling
   build with different registers or shared memory.
-- An occupancy query does not reserve the GPU. It says how many CTAs fit on an empty device, not how many fit beside
-  another queue or process. hipEngine's [fused Qwen4 decode kernel](https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46)
-  (a stage barrier, not an attention finalize) launched 320 workgroups of four waves to fill all 1,280 slots of a
-  gfx1151. A second server held a few slots, so one workgroup never started and the other 319 waited for it forever.
-  Use this pattern only when no other queue or process can take the slots. Otherwise, use separate launches.
+- An occupancy query does not reserve the GPU. In hipEngine's [fused Qwen4 decode kernel](https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46),
+  a barrier between stages required 320 workgroups of four waves, all 1,280 slots on gfx1151. A second server
+  kept using the last four slots. The other 319 workgroups waited indefinitely for the missing group.
+  [Remapping the queue](<../hardware-os/kfd-compute-queue-remap-stall-recovery.md>) restored the same waiting waves.
 - Every CTA pays a polling round trip, and the barrier waits for the slowest split; if arrival spread dominates, a
   faster merge does not help.
 - Code presence costs: compiling `merge_row_cta` into the verify kernel, where it was unused, cost v16/v32 full +1.5% /

@@ -6,11 +6,9 @@ secondary_categories:
   - moe
   - serving-system
 summary: >-
-  Replace per-bank expert caches with one device slot pool shared by every spilled bank,
-  spill twice the shortfall, and read pooled experts from VRAM for prompts over 64 tokens.
-  On gfx1100 NemoChonk Nano, nine spilled banks x 123 slots became 14 banks sharing 3,672
-  slots; MTP 10.575 -> 9.113 ms/token, AR 13.287 -> 12.212, median first token 355 -> 138 ms,
-  and a 2,048-token prompt first token fell 2,199 -> 1,288 ms.
+  Let frequently used experts borrow VRAM slots from less active layers. On W7900,
+  NemoChonk Nano replaced nine fixed caches with a larger pool shared by 14 banks.
+  Median time to first token fell from 355 to 138 ms across 18 prompts.
 hardware:
   - Radeon Pro W7900 (gfx1100, 48 GB)
 hardware_features:
@@ -57,54 +55,41 @@ lineage:
   confidence: high
   source_urls:
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/nemochonk_residency.py
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/nemochonk_residency.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-shared-pool-14G2qXBnbbKQ.md
     - https://github.com/shisa-ai/hipEngine/commit/6713a5d3e1
 ---
 
 ## What it does
 
-When a large MoE model spills some routed expert banks from VRAM to pinned host memory, a
-per-bank cache divides the available device slots among banks. If one bank is hot while
-another is cold, the cold bank's slots sit idle and the hot bank keeps paying PCIe reads.
-
-This technique replaces per-bank expert caches with one device slot pool shared by every
-spilled bank. Each bank keeps its own mapping into the shared pool, the pool spills to twice
-the shortfall, and the runtime reads pooled experts from VRAM for prompts over 64 tokens.
-On NemoChonk Nano this turned nine spilled banks with 123 slots each into 14 spilled banks
-sharing 3,672 slots.
+A bank holds one layer's routed experts. When the banks do not all fit in VRAM, the
+engine moves some to pinned host memory and caches individual experts on the GPU.
+Giving every spilled bank the same number of slots wastes space when one layer misses
+far more often than another. In [NemoChonk Nano](https://github.com/shisa-ai/hipEngine/commit/6713a5d3e1),
+miss counts differed by a factor of 12 across layers.
 
 ## How it works
 
-- **One pool, per-bank views.** The pool owns all device slots for spilled experts. A GPU kernel maps bank and expert IDs to slots and chooses victims
-  by recency across banks. Ordering lookup, eviction and copies on the same stream keeps
-  consumers from reading a slot while it is being replaced. The pool invariants are checked at 20, 256, 300 and 1,000 slots.
-- **Spill target of twice the shortfall.** The pool sizes its spill target at twice the
-  measured shortfall, subject to host capacity. This leaves room for roughly half the
-  spilled experts on device.
+- **Share slots across layers.** Leave fully resident banks in place. For spilled
+  banks, a GPU kernel maps each `(bank, expert)` pair to a slot and evicts by recency
+  across banks. Order lookup, eviction, copies and reads on the same stream so a
+  consumer cannot read a partially replaced slot.
+- **Reserve space for the cache.** If the banks exceed the VRAM budget by `D` bytes,
+  moving only `D` bytes to the host leaves no room for slots. hipEngine targets `2D`
+  bytes of whole banks, subject to host capacity. That leaves roughly `D` bytes for
+  cached experts.
 - **Separate promotion from lookup.** Small routed batches can promote experts and rewrite
   expert IDs to slot IDs. The
-  [sorted path](https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/nemochonk_residency.py)
-  instead splits chunks into pool hits and host reads without promoting the whole prompt. It
-  falls back to the original bank off stream zero. Each copy must finish before a reader
-  uses the remapped ID.
-- **MTP and AR modes.** Both the MTP path and the autoregressive path use the same pool;
-  the 18-prompt battery was faster in both modes.
-- **Resident-bank accounting.** Banks that fit entirely in VRAM stay mapped directly; only
-  spilled banks participate in the pool. Changing the unread packed footprint changes how
-  many banks spill, which is why the pool and footprint reductions interact.
+  [sorted path](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/nemochonk_residency.py)
+  for prompts over 64 tokens reads hits from VRAM and misses from host memory without
+  promoting the whole prompt. On streams other than zero it uses the original bank.
 
 ## Why it fits the hardware and the model
 
-NemoChonk Nano has 512 routed experts per block and top-10 routing. On a 48 GB W7900, the
-MXFP4 experts are close enough to the VRAM limit that a few banks must spill, and the hot
-set changes with the prompt. A fixed per-bank split cannot follow that working set; a shared
-pool lets any bank use any free slot.
-
-PCIe 4.0 x8 makes host-to-device expert reads expensive, so repeated eviction is costly. The
-host sets the budget, but the GPU manages slot replacement.
+NemoChonk Nano selects 10 of 512 routed experts per block. A cache hit avoids
+reading that expert's MXFP4 weights over the W7900 system's PCIe 4.0 ×8 link.
 
 ## Results
 
@@ -118,34 +103,32 @@ no prefix reuse and one repeat. It changed spill depth and slot count as well as
 | MTP decode | 10.575 ms/token | 9.113 ms/token |
 | AR decode | 13.287 ms/token | 12.212 ms/token |
 | Median first token (18-prompt battery) | 355 ms | 138 ms |
-| First token at 65 / 512 / 2,048 / 4,096 tokens | 688 / 1,262 / 2,199 / 4,361 ms | 221 / 630 / 1,288 / 2,516 ms |
 
-The 18-prompt battery was faster in all 18 prompts in both MTP and AR modes. Pool invariants
-passed for 20/256/300/1,000 slots, and 36/36 battery outputs plus 4/4 prefill digests
-matched the previous commit. The
-[experiment report](https://github.com/shisa-ai/hipEngine/commit/6713a5d3e1) includes an
-earlier change in its long-prompt comparison. The first-token gains are therefore not from
-pooling alone.
+All 18 prompts ran faster in both modes. All 36 output digests and four prefill
+digests matched. GPU tests checked the slot mappings at 20, 256, 300 and 1,000 slots.
+
+A separate first-token test used an earlier baseline (`ef80f7403f`) that predates
+[another change to weight storage](<./tiered-expert-placement-vram-ram-nvme.md>).
+These times include both changes:
+
+| Prompt tokens | Earlier baseline | With storage change and shared pool |
+|---:|---:|---:|
+| 65 | 688 ms | 221 ms |
+| 512 | 1,262 ms | 630 ms |
+| 2,048 | 2,199 ms | 1,288 ms |
+| 4,096 | 4,361 ms | 2,516 ms |
 
 ## Tradeoffs and pitfalls
 
-- **Pool sizing needs a spill target.** Spilling only the shortfall can leave little room for slots. Twice
-  the shortfall was the measured setting. Re-tune when the resident footprint or expert
-  working set changes.
-- **Prompts of 64 tokens or fewer were not compared.** Sorted dispatch applies above 64
-  tokens, and the first-token comparison starts at 65.
-- **Shared pool changes eviction behavior.** A hot bank can evict a cold bank's experts, so
-  per-bank residency is no longer predictable. Keep the invariant tests and digests when
-  changing the policy.
-- **Only spilled banks participate.** Reducing the unread packed footprint can move banks
-  from spilled to resident, changing the slot count and the benefit; see
-  [tiered-expert-placement-vram-ram-nvme](<./tiered-expert-placement-vram-ram-nvme.md>) for the placement side.
+A busy layer can evict every cached expert of another layer. Per-layer miss counts
+show which layers gain slots and which lose them. The first-token comparison starts
+at 65 tokens, just above the switch to sorted dispatch.
 
 <!-- BEGIN GENERATED REFERENCES -->
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/nemochonk_residency.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-shared-pool-14G2qXBnbbKQ.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/6713a5d3e1>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/nemochonk_residency.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-shared-pool-14G2qXBnbbKQ.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/6713a5d3e1>)
 
 ## Related techniques
 

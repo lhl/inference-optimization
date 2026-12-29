@@ -42,9 +42,11 @@ projects:
     status: default
     date: 2026-12-27
     result: >-
-      Qwen4-35B-A3B QSA indexer (4 heads x 128) scores 5-15 queries with the register-resident rows kernel: 5 queries / 12 launches
-      0.50 -> 0.16 ms at 1,024 blocks, 3.72 -> 0.64 at 8,192, 15.12 -> 2.19 at 32,768,
-      30.35 -> 4.32 at 65,536. Bit-exact for 5/7/8/9/13/15 queries.
+      gfx1151 Qwen4-35B-A3B indexer (4 heads × 128): for 5–15 queries, score up to
+      four queries at a time in registers. For five queries across 12 launches, time
+      fell from 0.50 to 0.16 ms at 1,024 blocks, 3.72 to 0.64 at 8,192, 15.12 to 2.19
+      at 32,768 and 30.35 to 4.32 at 65,536. Results matched bit for bit for 5, 7,
+      8, 9, 13 and 15 queries.
 lineage:
   origin: Original to shisa-ai/hipEngine's Qwen4Exp fast QSA prefill work; it maps dense and
     sparse QSA windows onto gfx11 WMMA with block-union sparse gathering.
@@ -53,10 +55,10 @@ lineage:
   confidence: medium
   source_urls:
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/attention/qwen4_exp_qsa_wmma.hip
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/attention/qwen4_exp_qsa_wmma.py
-    - https://github.com/shisa-ai/hipEngine/blob/main/tests/test_gpu_qwen4exp_qsa_wmma.py
-    - https://github.com/shisa-ai/hipEngine/blob/main/benchmarks/results/2026-10-14-qwen4exp-fast-qsa-wmma/README.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1100/attention/qwen4_exp_qsa_wmma.hip
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1100/attention/qwen4_exp_qsa_wmma.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/tests/test_gpu_qwen4exp_qsa_wmma.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/benchmarks/results/2026-10-14-qwen4exp-fast-qsa-wmma/README.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-qsa-score-5-rows-Btgw05565AtL.md
 ---
 
@@ -131,7 +133,7 @@ no writes past launched rows, and bit-exact BF16-to-F16 gather.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/attention/qwen4_exp_qsa_wmma.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/attention/qwen4_exp_qsa_wmma.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/tests/test_gpu_qwen4exp_qsa_wmma.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/main/benchmarks/results/2026-10-14-qwen4exp-fast-qsa-wmma/README.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-qsa-score-5-rows-Btgw05565AtL.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1100/attention/qwen4_exp_qsa_wmma.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1100/attention/qwen4_exp_qsa_wmma.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/tests/test_gpu_qwen4exp_qsa_wmma.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/benchmarks/results/2026-10-14-qwen4exp-fast-qsa-wmma/README.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-qsa-score-5-rows-Btgw05565AtL.md>)
 
 ## Related techniques
 

@@ -6,10 +6,9 @@ secondary_categories:
   - kv-cache
   - low-level-gpu
 summary: >-
-  Score sparse-index keys in groups of 1,024 instead of one workgroup per row, resolve paged
-  cache rows once, load four FP8 codes per load and split keys across lanes in the value sum.
-  On gfx1151 NemoChonk Flash, per-layer index scoring at 4,096 tokens fell 0.63 -> 0.10 ms and
-  attention 0.90 -> 0.14 ms; real decode after 4,096 tokens rose 12.40 -> 15.42 tok/s.
+  Split one query's index scan across workgroups of 1,024 keys each, then divide
+  the weighted value sum across lanes. With fewer page lookups and wider FP8 loads,
+  NemoChonk Flash decode on gfx1151 rose from 12.40 to 15.42 tok/s after 4,096 tokens.
 hardware:
   - Radeon Pro W7900 (gfx1100, dense decode comparison)
   - Radeon 8060S (gfx1151, Strix Halo RDNA3.5 APU)
@@ -55,17 +54,16 @@ projects:
       a 6,000-token answer: median MTP cycle 14.87/18.19 -> 13.44/14.45 ms.
 lineage:
   origin: >-
-    Measured in shisa-ai/hipEngine's NemoChonk gfx1151 sparse MQA decode work. It groups
-    indexer keys for the checkpoint's FP8 sparse attention path while preserving the paged
-    KV contract and strict flash/scalar fallbacks.
+    hipEngine split the index scan for NemoChonk Flash on gfx1151 and later reused
+    the attention kernel for dense NemoChonk Nano decode on gfx1100.
   credit:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/nemochonk.hip
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK-FLASH.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/nemochonk.hip
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK-FLASH.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-sparse-decode-TYAwoUoVAHAJ.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-dense-attention-1aDntVzzC1pQ.md
     - https://github.com/shisa-ai/hipEngine/commit/ac02dbee5f
@@ -73,80 +71,65 @@ lineage:
 
 ## What it does
 
-NemoChonk Flash's sparse MQA layer uses 32 query heads, one KV head and a 256-dim head over
-an FP8 E4M3 paged KV cache. The indexer scores candidate keys with eight heads and selects
-the top 2,048. The attention kernel gathers the selected keys. A decode kernel that gives
-one workgroup one query row resolves the same cache rows repeatedly and leaves most lanes
-idle in the value sum.
-
-This kernel scores index keys in groups of 1,024, resolves each paged cache row once, reads
-four FP8 codes per load, and splits keys across lanes for the value sum. It keeps the paged
-KV layout. The index scorer and the attention consumer are separate kernels.
+At single-token decode there is only one new query per request, but it may need to
+score thousands of keys. NemoChonk Flash divides that scan among workgroups.
+Its eight-head indexer selects the best 2,048 keys. A separate multi-query attention
+(MQA) kernel gathers those rows from the paged FP8 cache. All 32 query heads share
+one 256-dimensional KV head.
 
 ## How it works
 
 - **Partition the candidate scan.** Assign workgroups to `(query, key range)` pairs,
   each scoring up to 1,024 visible keys. They write disjoint score ranges for the
   same query. Run top-k over the combined candidates, not independently per range.
-- **Resolve cache rows once.** Paged KV rows are looked up once per selected row and reused
-  for the score and value passes, removing repeated page-table lookups.
-- **Four FP8 codes per load.** The FP8 E4M3 block layout is read four codes at a time, with
-  a power-of-two scale per 128 values.
-- **Lane-split value sum.** Selected-key value accumulation distributes keys across lanes and
-  reduces partial sums, so all lanes contribute instead of one lane walking the list.
+- **Reuse page lookups.** Look up each selected row once for both the score and
+  value passes. Read four FP8 E4M3 codes at a time, with one UE8M0 power-of-two
+  scale per 128 values.
+- **Split the value sum.** Each lane accumulates contributions from a subset of
+  the keys. Reduce those partial sums across lanes.
 - **Dense fallback.** Below the sparse threshold the layer still uses dense FP8 attention.
   The dense path later reused the attention body without the index scan. This differs
   from the [matrix-unit prefill path](<./fp8-mqa-wmma-paged-prefill.md>).
 
 ## Why it fits the hardware and the model
 
-For one decoded token, a single index workgroup has to scan more keys as context grows.
-[Splitting the scan](https://github.com/shisa-ai/hipEngine/commit/ac02dbee5f) lets
-independent workgroups score different ranges for that same token. Splitting the value sum
-across lanes gives idle lanes work. Neither change alters the cache format or the selected
-keys.
-
-FP8 roughly halves the BF16 payload before scale metadata; keeping decode in FP8 avoids
-materializing a dequantized copy. The indexer scans candidates, while sparse attention reads
-only selected rows. The benefit of fewer page lookups was not measured separately.
+At 4,096 visible keys, [splitting the scan](https://github.com/shisa-ai/hipEngine/commit/ac02dbee5f)
+gives four workgroups independent work for one query. Longer histories add index
+workgroups while the attention kernel still reads at most 2,048 selected rows.
+Reading FP8 directly avoids storing a dequantized copy.
 
 ## Results
 
 Measured on a Radeon 8060S (`gfx1151`) with a random five-block model for per-layer timings
-and the real TernaryNet GGUF for decode throughput.
+and the TernaryNet GGUF checkpoint for decode throughput. The comparison combines
+index grouping, page lookup, load width and value reduction.
 
 | Measurement | Before | After |
 |---|---:|---:|
 | Index scores per layer at 4,096 tokens | 0.63 ms | 0.10 ms |
 | Attention per layer at 4,096 tokens | 0.90 ms | 0.14 ms |
-| Real decode after 4,096 tokens | 12.40 tok/s | 15.42 tok/s |
-| Real decode after 1 token | 16.17 tok/s | 16.18 tok/s |
+| Checkpoint decode after 4,096 tokens | 12.40 tok/s | 15.42 tok/s |
+| Checkpoint decode after 1 token | 16.17 tok/s | 16.18 tok/s |
 
-The operator gate passed against a float64 reference. After one token there is little
-candidate history to split, and the decode rate barely changed.
+The operator passed the float64 reference test. After one token, attention is dense
+and the index scan does not run.
 
 **Separate dense test on W7900.** On NemoChonk Nano, reusing the sparse attention
 body without the index scan and loading 32 bytes at a time cut two-row attention from
 48 to 18 µs at 160 keys and from 461 to 82 µs at 2,048 keys. The 18-prompt MTP battery
-(129 outputs) moved from 8.40–8.52 to 8.16 ms/token. The changed sums also changed
-generated tokens.
+(129 outputs) took 8.16 ms/token, down from 8.40–8.52.
 
 ## Tradeoffs and pitfalls
 
-- **The 1,024-key group is a decode shape.** Prefill uses the WMMA four-wave kernel in
-  [fp8-mqa-wmma-paged-prefill](<./fp8-mqa-wmma-paged-prefill.md>).
-- **Keep the paged contract.** The kernel requires one UE8M0 (power-of-two) scale per 128
-  FP8 values and hipEngine's paged cache tables. Changing either requires a new check
-  against the reference kernel.
-- **Generated tokens can change.** The W7900 dense comparison changed reduction order and
-  generated tokens. It passed the float64 operator test; teacher-forced ΔNLL was +0.00032
-  over 3,267 tokens relative to the previous kernel.
+The W7900 dense kernel passed the float64 operator test, but changing the reduction
+order changed generated tokens. Teacher-forced ΔNLL was +0.00032 over 3,267 tokens
+relative to the previous kernel, with a worst item of +0.0037.
 
 <!-- BEGIN GENERATED REFERENCES -->
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/nemochonk.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK-FLASH.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-sparse-decode-TYAwoUoVAHAJ.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-dense-attention-1aDntVzzC1pQ.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/commit/ac02dbee5f>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/nemochonk.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK-FLASH.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-sparse-decode-TYAwoUoVAHAJ.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-dense-attention-1aDntVzzC1pQ.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/commit/ac02dbee5f>)
 
 ## Related techniques
 

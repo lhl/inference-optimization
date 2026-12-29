@@ -58,21 +58,18 @@ lineage:
     - https://github.com/shisa-ai/hipEngine/commit/7e46c554fd
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-22-gfx1151-mtp-thinking-policy.json
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/API.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/scripts/qwen4exp_thinking_http_gate.py
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/server/api.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/API.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/scripts/qwen4exp_thinking_http_gate.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/server/api.py
 ---
 
 ## What it does
 
-Raw-argmax MTP is exact for the greedy fast path: the proposer and verifier compare raw argmax
-tokens. Host-sampler thinking controls such as soft-close bias, EOS suppression and hard-close
-forcing change the target distribution, so running them inside raw-argmax speculation is inexact.
-This technique splits thinking policy into `hint` and `hard`: `hint` keeps reasoning hints in the
-prompt but relaxes host enforcement so the request remains raw-greedy-compatible, while `hard`
-keeps full enforcement. A capable verifier can enforce the controls before taking argmax;
-otherwise use a compatible sampled or autoregressive route or return a capability error. The policy is request-owned and must survive queueing and
-coalescing.
+A greedy verifier that takes the highest raw logit can disagree with a sampler that
+suppresses EOS, biases the end of reasoning or forces a closing sequence. For a hard
+budget, the verifier must apply the same controls before choosing a token. Otherwise
+use a compatible sampling or autoregressive path, or return a capability error.
+A prompt hint leaves the logits alone and cannot enforce a cap.
 
 ## How it works
 
@@ -85,19 +82,18 @@ coalescing.
   selects hard enforcement when the provider verifies `thinking_budget`, and a prompt
   hint otherwise. A greedy budget-only request can use `processed_argmax`: apply the
   control before selecting each target token. Explicit policies still take precedence.
-- **Let sampled MTP apply controls per row.** A request that actually samples through a sampled
-  MTP route runs the phase machine, EOS suppression, soft-close bias and hard-close close sequence
-  on each verified row's own state, queuing the close sequence from inside the cycle that reaches
-  the cap.
+- **Apply controls per row in sampled MTP.** Track each row's reasoning phase, EOS
+  suppression and soft-close bias. Queue the closing sequence in the cycle that
+  reaches that row's cap.
 - **Make policy request-owned.** Carry `mtp_thinking_policy` from HTTP resolution through queued
   generation, submit/stream methods and batch execution. Include it in the coalescing key so a
   hard request and a hint request cannot inherit each other's policy.
 - **Expose the active policy.** Report the server policy in the capabilities manifest as
   `sampling.speculative_mtp.thinking_policy`, and allow per-request override with
   `"speculative_mtp": {"enabled": true, "thinking": "hint" | "hard"}`.
-- **Verify the real route.** A live gate must require reasoning counters, answer phase, close
-  position and nonempty answer tokens; checking only reasoning presence and schema can miss a
-  hard cap that was silently relaxed.
+- **Check the close position.** A response can contain reasoning and match the schema
+  even when the cap was ignored. Check the reasoning count, the transition to the
+  answer phase and whether the model produced any answer tokens.
 
 ## Why it fits the hardware and the model
 
@@ -111,9 +107,10 @@ reasoning lengths and counters for the same request.
 
 ## Results
 
-In the December test, enforcing a binding cap on Flash-Next left room for an answer.
-The 311 vs 172 s comparison changed the amount of generated text, not merely the speed
-of a model step. Below the cap the same tokens and drafts were accepted. Qwen3.8-27B
+In the December 22 test, Flash-Next used all 8,192 tokens for reasoning and returned
+no answer in 311 s. Enforcing the cap at 4,096 let it answer in 172 s. The two requests
+generated different amounts of text. Below the cap, the same tokens and drafts were
+accepted at unchanged throughput. Qwen3.8-27B
 with host enforcement instead lost 16–36% under hard limits, so its automatic choice
 remained a hint. The earlier HTTP checks below exercised a raw-argmax verifier.
 
@@ -142,7 +139,7 @@ remained a hint. The earlier HTTP checks below exercised a raw-argmax verifier.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/commit/7e46c554fd>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-22-gfx1151-mtp-thinking-policy.json>), [Citation 3](<https://github.com/shisa-ai/hipEngine>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/docs/API.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/main/scripts/qwen4exp_thinking_http_gate.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/server/api.py>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/commit/7e46c554fd>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-22-gfx1151-mtp-thinking-policy.json>), [Citation 3](<https://github.com/shisa-ai/hipEngine>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/API.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/scripts/qwen4exp_thinking_http_gate.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/server/api.py>)
 
 ## Related techniques
 

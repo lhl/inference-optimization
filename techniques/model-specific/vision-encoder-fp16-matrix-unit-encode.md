@@ -6,11 +6,9 @@ secondary_categories:
   - attention-kernels
   - gemm-gemv
 summary: >-
-  Run vision-tower dense projections on FP16 matrix units and fuse attention without storing
-  scores: a sampled sweep sets each query's softmax origin, the full sweep applies it, and a
-  group repeats when a peak exceeds FP16 headroom. On gfx1151 this cut NemoChonk Flash image
-  encode from 3.05 -> 0.78 s at 560x448 and 12.0 -> 2.66 s at 896x896, with median rows 0.2%
-  from FP32 and individual outliers up to 64%.
+  Use FP16 matrix units for image projections and estimate each query's peak score
+  before computing attention. Retry a workgroup if the estimate is too low. On
+  gfx1151, NemoChonk Flash encoded a 560×448 image in 0.78 s instead of 3.05 s.
 hardware:
   - Radeon 8060S (gfx1151, Strix Halo RDNA3.5 APU)
 hardware_features:
@@ -46,18 +44,16 @@ projects:
       as much. Attention error equals FP16 operand rounding.
 lineage:
   origin: >-
-    Measured in shisa-ai/hipEngine's gfx1151 vision-tower work for Hy4.1 and NemoChonk
-    Flash. The FP16 matrix-unit dense path, fused attention with a sampled softmax origin
-    and group-repeat rule were developed in hipEngine.
+    hipEngine adapted its Hy4.1 vision attention kernel to NemoChonk's 128-channel heads.
   credit:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/vision/hy4_vision.hip
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-HY4.1-FLASH.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK-FLASH.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/vision/hy4_vision.hip
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-HY4.1-FLASH.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK-FLASH.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-nemochonk-vision-wmma-WHfhfl1ofg5y.md
     - https://github.com/shisa-ai/hipEngine/commit/548022531b
     - https://github.com/shisa-ai/hipEngine/commit/1cb27b12ae
@@ -65,42 +61,25 @@ lineage:
 
 ## What it does
 
-Vision towers are dense transformer encoders over image patches. Dense projections are the
-largest cost and attention over patch tokens is the second. Running those projections on
-scalar or vector FP32 units leaves the FP16 matrix units idle.
-
-This technique runs vision-tower dense projections on FP16 matrix units and fuses attention
-without storing the score matrix. Attention uses a sampled sweep to set each query's softmax
-origin, a full sweep to apply it, and repeats a group when a peak exceeds FP16 headroom. On
-gfx1151 it cut NemoChonk Flash image encode by roughly 4x at both tested resolutions.
+NemoChonk Flash's image encoder replaced FP32 matrix products with FP16 matrix-unit
+operations. Its attention kernel keeps score tiles in registers. To avoid rescaling
+the running output for every new maximum, it first estimates the largest score for
+each query from a sample of keys.
 
 ## How it works
 
 - **FP16 matrix-unit dense projections.** The kernel takes stored BF16 weights and FP32
   activations as FP16 operands for WMMA with FP32 accumulation.
-- **Fused attention, two passes.** The kernel does not materialize the patch-by-patch score
-  matrix. A sampled sweep computes a softmax origin for each query, and the full sweep uses
-  that origin to accumulate the normalized result. This keeps the score tile in registers.
-- **Check the estimate.** The
-  [kernel](https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/vision/hy4_vision.hip)
-  samples every eighth block of 32 keys. If any valid query's actual peak exceeds its
-  sampled origin by more than 8, the whole workgroup discards the result and repeats the
-  full sweep using the measured peaks.
-- **Channel-head variants.** The kernel has variants for 65-80 and 113-128 channel heads,
-  covering the vision towers used by the supported models.
-- **Error check.** The attention error equals the error from rounding the operands to FP16.
-
-## Why it fits the hardware and the model
-
-On gfx1151, FP16 WMMA is faster than FP32 vector math for dense projections. An image
-supplies enough patch tokens at once to fill the matrix-unit tiles. Attention is over a few
-thousand patches; a stored score matrix would be large and bandwidth-heavy, while the fused
-kernel keeps tiles in registers.
-
-Score and value products accumulate in FP32. The unnormalized exponential is passed to the
-value product as FP16, so it can overflow when the sampled maximum is too low. The retry
-avoids rescaling the output accumulator after each key block, at the cost of extra work for
-groups with missed peaks.
+- **Estimate the peak.** The [attention kernel](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/vision/hy4_vision.hip)
+  assigns one head and 128 queries to a workgroup. It samples every eighth block of
+  32 keys, retaining the largest score for each query.
+- **Accumulate and check.** Scan all keys, subtract the estimate before exponentiating
+  and track the actual peak. Score and value products accumulate in FP32, but the
+  unnormalized exponential enters the value product as FP16. An underestimate can
+  make that operand overflow.
+- **Retry the group.** If any valid query's peak exceeds its estimate by more than 8,
+  discard the group's output and repeat the full pass with the measured peaks.
+  The implementation covers head widths 65–80 and 113–128.
 
 ## Results
 
@@ -114,7 +93,8 @@ NemoChonk Flash encoders on a Radeon 8060S (`gfx1151`, balanced power profile). 
 | Dense optimization only, before fusing attention, 560x448 / 896x896 | — | 1.07 / 5.2 s |
 | Split BF16 activations, 560x448 | — | 1.66 s |
 
-Median row difference from FP32 was 0.2%, but some rows differed by up to **64%**. Changing
+The attention error matched the error from rounding its operands to FP16. Across the
+full encoder, the median row differed from FP32 by 0.2%, with outliers up to 64%. Changing
 pixels by 0.01% moved those same rows by comparable amounts in FP32. The effect on NemoChonk
 Flash's answers was not reported. Hy4.1 vision tower bring-up on the same path passed manual
 image checks.
@@ -127,16 +107,14 @@ image checks.
   attention cannot repair a non-finite projection. Dividing the gated input by 64 before
   conversion and multiplying the product by 64 restored finite features (median row
   difference 0.17% from FP32 on that image).
-- **Splitting BF16 activations was slower.** A 560x448 split-activation variant took 1.66 s
-  against 0.78 s for the FP16 path.
-- **Vision tower geometry is fixed.** The channel-head variants cover the supported towers;
-  a new tower with a different head width needs its own kernel variant.
+- **Split BF16 activations** brought results closer to FP32 at the cost of a longer
+  encode. The experiment reports no downstream accuracy comparison for that variant.
 
 <!-- BEGIN GENERATED REFERENCES -->
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/vision/hy4_vision.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-HY4.1-FLASH.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK-FLASH.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-nemochonk-vision-wmma-WHfhfl1ofg5y.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/commit/548022531b>), [Citation 8](<https://github.com/shisa-ai/hipEngine/commit/1cb27b12ae>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/vision/hy4_vision.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-HY4.1-FLASH.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK-FLASH.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-nemochonk-vision-wmma-WHfhfl1ofg5y.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/commit/548022531b>), [Citation 8](<https://github.com/shisa-ai/hipEngine/commit/1cb27b12ae>)
 
 ## Related techniques
 

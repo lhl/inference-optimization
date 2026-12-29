@@ -97,9 +97,9 @@ lineage:
     - https://github.com/sgl-project/sglang/pull/48785
     - https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/muse_glimmer_gguf.py
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/muse_glimmer_dflash.py
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/muse_glimmer_dflash.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/generation/muse_glimmer_gguf.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/generation/muse_glimmer_dflash.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/muse_glimmer_dflash.py
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-dflash2-prefix-reuse-Z06itvXz8T4Q.md
     - https://github.com/shisa-ai/hipEngine/commit/193d31a9a5
 ---
@@ -279,7 +279,7 @@ acceptance gain itself is unquantified.
 
 - [\[Feat\] spec/dflash: keep an all-sliding-window DFLASH draft's KV on the target's SWA slots](<https://github.com/sgl-project/sglang/pull/48785>)
 - [RadixArk/Qwen4-35B-A3B-Dflash2](<https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2>)
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/muse_glimmer_gguf.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/muse_glimmer_dflash.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/muse_glimmer_dflash.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-dflash2-prefix-reuse-Z06itvXz8T4Q.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/193d31a9a5>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/generation/muse_glimmer_gguf.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/generation/muse_glimmer_dflash.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/muse_glimmer_dflash.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-dflash2-prefix-reuse-Z06itvXz8T4Q.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/193d31a9a5>)
 
 ## Related techniques
 

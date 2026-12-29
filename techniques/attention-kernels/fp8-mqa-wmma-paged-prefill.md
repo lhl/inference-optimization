@@ -61,9 +61,9 @@ lineage:
   confidence: high
   source_urls:
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/nemochonk.hip
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/nemochonk_device.py
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/nemochonk.hip
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/nemochonk_device.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-mqa-32-heads-XMpHQRsCFuYV.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-index-8-heads-VOrIWY6rTaaN.md
     - https://github.com/shisa-ai/hipEngine/commit/19a73018bb
@@ -84,10 +84,9 @@ output slice with a second WMMA after the online-softmax update.
 
 - **Geometry and admission.** The WMMA route is selected when FP8 KV cache is active, exact
   arithmetic is off, tokens are at least 16, and D256 query heads form complete groups of 16.
-  The [Flash experiment](https://github.com/shisa-ai/hipEngine/commit/19a73018bb) used two groups
-  for 32 heads and two four-head groups for the eight-head indexer. Other
-  geometries, BF16 caches, exact-arithmetic verification, and short/unsupported paths keep the
-  strict flash or scalar kernels.
+  [NemoChonk Flash](https://github.com/shisa-ai/hipEngine/commit/19a73018bb) splits 32 query
+  heads into two groups of 16 and eight index heads into two groups of four. BF16 caches,
+  exact arithmetic and unsupported shapes use the reference attention kernels.
 - **FP8 decode with the strict rounding point.** Cache values are E4M3 decoded with the per-128
   block UE8M0 scale and rounded to BF16 exactly as the strict flash path does, then converted to
   FP16 for WMMA operands. The cache stays FP8; no dequantized KV copy is materialized.
@@ -100,15 +99,14 @@ output slice with a second WMMA after the online-softmax update.
   prefix position and a non-multiple-of-16 top-k are covered by parity tests.
 - **MTP and target runners.** Both target and MTP runners factor their MQA dispatch through the
   same selector, so the FP8 indexer/KV contract and the WMMA prefill route apply to both.
-- **Dense four-token owner.** A later 512-thread kernel packs four dense query tokens into one
+- **Four dense queries per workgroup.** A 512-thread kernel packs four dense query tokens into one
   workgroup, sharing one K/V LDS tile load and FP8 decode; each token keeps its own four-wave D256
   split and partial score exchange. K and V share one LDS buffer staged in separate passes to fit
   58,752 bytes (16 waves per CU, 96 VGPR, no spills). Per-token V masking keeps inactive causal
-  keys bitwise equivalent to the single-token owner. Dispatch sends dense `tokens >= 32` to this
-  owner. Among eligible prefill shapes, dense runs below 32 tokens and sparse runs
-  keep the single-token owner. Each sparse query has its own key list. Single-token
-  generation uses a [separate decode kernel](<./sparse-fp8-mqa-decode-key-groups.md>). A 2-token shared-LDS variant spilled 72 bytes and was slower, so it
-  was replaced.
+  keys bitwise equivalent to the one-query kernel. Dense prefill uses four queries per
+  workgroup from 32 tokens and one at 16–31 tokens. Eligible sparse prefill keeps one
+  query per group because each has its own key list. A two-query variant spilled 72 bytes
+  and ran slower. Generation uses a [separate decode kernel](<./sparse-fp8-mqa-decode-key-groups.md>).
 
 ## Why it fits the hardware and the model
 
@@ -154,7 +152,7 @@ retrieval 16/16 both arms, top-1 agreement 0.9783 (diagnostic).
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/nemochonk.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/nemochonk_device.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-mqa-32-heads-XMpHQRsCFuYV.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-index-8-heads-VOrIWY6rTaaN.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/commit/19a73018bb>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/nemochonk.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/nemochonk_device.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-mqa-32-heads-XMpHQRsCFuYV.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-index-8-heads-VOrIWY6rTaaN.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/commit/19a73018bb>)
 
 ## Related techniques
 

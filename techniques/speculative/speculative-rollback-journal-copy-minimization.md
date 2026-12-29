@@ -53,8 +53,8 @@ lineage:
   confidence: high
   source_urls:
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/SHARED-SPECULATIVE-OPTIMIZATION.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/NATIVE_SPEC_CYCLE.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/SHARED-SPECULATIVE-OPTIMIZATION.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/NATIVE_SPEC_CYCLE.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-batched-rollback-3YJ2XCuwQFqO.md
 ---
 
@@ -106,7 +106,7 @@ All 21 PARO paired cases preserved IDs and acceptance, with 294 timing calls val
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/SHARED-SPECULATIVE-OPTIMIZATION.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/NATIVE_SPEC_CYCLE.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-batched-rollback-3YJ2XCuwQFqO.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/SHARED-SPECULATIVE-OPTIMIZATION.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/NATIVE_SPEC_CYCLE.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-batched-rollback-3YJ2XCuwQFqO.md>)
 
 ## Related techniques
 

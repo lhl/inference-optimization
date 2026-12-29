@@ -71,9 +71,9 @@ lineage:
   source_urls:
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-q6k-head-rMIGkoB0L0y8.md
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/GGUF_DECODE_REPACK.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/TUNING-gguf.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/GGUF_DECODE_REPACK.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/TUNING-gguf.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-t16-head-4tF5DuYdgoKP.md
 ---
 
@@ -288,12 +288,12 @@ not T16 alone; they show the retained production point built on the T16 resident
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-q6k-head-rMIGkoB0L0y8.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/GGUF_DECODE_REPACK.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/TUNING-gguf.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-t16-head-4tF5DuYdgoKP.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-q6k-head-rMIGkoB0L0y8.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/GGUF_DECODE_REPACK.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/TUNING-gguf.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-t16-head-4tF5DuYdgoKP.md>)
 
 ## Related techniques
 
 - [Balanced-ternary group-128 GGUF decode and matrix-unit prefill](<./ternary-g128-gguf-kernels.md>)
-- [IQ codebook window unpack from whole words and transient-FP16 dense prefill](<./iq-window-unpack-and-transient-fp16-prefill.md>)
+- [Unpack eight IQ weights at a time and reuse dense FP16 weights during prefill](<./iq-window-unpack-and-transient-fp16-prefill.md>)
 - [Tiled GGUF k-quant layouts reordered at load for mma consumption](<./tiled-gguf-mma-layout.md>)
 - [In-place per-row planar Q6_K and Q8_0 repacking with lock-free seqlock buffer registry](<./sm52-in-place-per-row-planar-q6k-q8-0.md>)
 - [Q6_K/Q5_K GEMV with lossless bit-plane reorder and byte-permute int-to-float](<../gemm-gemv/q6k-q5k-plane-reorder-gemv.md>)

@@ -54,12 +54,18 @@ projects:
     status: default
     date: 2026-12-27
     result: >-
-      gfx1151 Hy4.1 selected-history index and selection: rank with FP16 products and a radix
-      threshold, use a sampled lower bound beyond 4,096 groups, 1,024-group spans, and 128
-      tokens at a time beyond 65,536. A 512-token piece per layer at 16K/122K fell
-      0.86/5.36 -> 0.44/2.80 ms. Packing history once per chunk (2 MiB + 64 B/position scratch)
-      moved 4,096/32,768/131,072 prefill 1,013 -> 1,021 / 962 -> 965 / 856 -> 879 tok/s.
-      Direct selected rows from position 6,144 lifted 16,393-token prefill 318.6 -> 360.9 tok/s.
+      Hy4.1 on gfx1151: scoring spans of 1,024 groups and selecting by radix threshold
+      cut time per layer for 512 queries from 0.86 to 0.44 ms at 16,384 positions
+      and from 5.36 to 2.80 ms at 122,880. The selected groups matched even on ties.
+  - project: hipengine
+    status: default
+    date: 2026-12-26
+    result: >-
+      Hy4.1 on gfx1151: packing history once per chunk used 2 MiB plus 64 bytes per
+      position of scratch. Prefill rose from 1,013 to 1,021 tok/s at 4,096 tokens,
+      962 to 965 at 32,768 and 856 to 879 at 131,072. In a separate test, reading
+      selected rows directly from position 6,144 raised 16,393-token prefill from
+      318.6 to 360.9 tok/s.
 lineage:
   origin: >-
     Original to hipEngine's gfx1151 Hy4 device session. The sparse-history kernels rank completed
@@ -70,10 +76,11 @@ lineage:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-sparse-prefill-XDp6QIV4pWLv.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-history-scoring-KN6KxHtKQk3Z.md
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/hy4_glue.hip
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/hy4_glue.hip
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-history-index-I8tTtqECUpTB.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-history-selection-cvIy8SkyLHPF.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-history-per-chunk-xqKHGyMwpTBa.md
@@ -81,68 +88,39 @@ lineage:
 
 ## What it does
 
-Hy4's history is organized into 4-token compressor groups. Instead of letting every query attend
-to the full compressed history, this technique scores completed groups, keeps a deterministic
-top-511 group budget plus the live ungrouped tail, and makes prefill and decode consume the same
-selected set. It targets a model-specific sparse-history bottleneck: naive full-history scoring,
-sorting or irregular gather grows with context, while the model needs a bounded, deterministic set
-of history keys per query.
-
-For a query at position `pos`, only groups fully completed before the query are candidates; the
-current or partial group is not scored. The selected token count is bounded by the 511-group budget
-plus the live tail and is independent of context length. The scoring work still grows
-with the history. The original bitonic implementation covers 4,096 groups; this is
-not a limit of the selection rule.
+Hy4 scores one compressed key for every four completed tokens. Each query attends to
+at most 511 winning groups (2,044 tokens) plus the visible part of its current group.
+The index scan grows with context, but the number of values read by compact attention
+stays bounded.
 
 ## How it works
 
-1. **Score completed groups only.** For each completed group `g`, compute a group score from all
-   16 heads: `score(g) = sum_h max(dot(q_h, k_g), 0) * w_h`, where `k_g` is the group key and `w_h`
-   is a per-query, per-head weight (indexed by token and head). The positive-part ReLU prevents negative head alignments from canceling a
-   positive match across heads. The score kernel bounds the group count by the number of groups
-   completed before each row's query, so later rows in the same prefill chunk do not leak their
-   already-written pooled keys into an earlier row's selection.
-2. **Select top groups with a stable tiebreak.** Sort completed groups by descending score; ties
-   break by ascending group position (older first). The implementation uses a shared-memory
-   bitonic sort templated on the group-count power of two (`N = 512, 1024, 2048, 4096`), supporting
-   histories up to 16,384 positions. Keep the top 511 groups (2,044 tokens) plus the live tail;
-   the selected set is deterministic and bounded.
-3. **Mask prefill, gather decode.** In prefill, compute the group-score matrix and build a shared
-   keep bitmap, then mask scores for non-kept completed groups before the sink softmax. In decode,
-   gather the selected compact keys (top-511 groups x 4 tokens plus the live tail) into the
-   attention sequence; the gather count depends on position within the current 4-token group. The
-   attention kernel then operates on the compact key set.
+1. **Score completed groups.** For each query, consider only groups completed before
+   its position, even when later keys in the same prefill chunk are already in the cache.
+   Across 16 heads, compute `score(g) = sum_h max(dot(q_h, k_g), 0) * w_h`, where
+   `k_g` is the group key and `w_h` is the query's weight for head `h`.
+2. **Break ties by position.** Prefer higher scores, then earlier groups. The original
+   GPU implementation used a shared-memory bitonic sort with 512, 1,024, 2,048 or
+   4,096 entries.
+3. **Apply the selection.** In the original prefill path, a bitmap masks excluded
+   groups before softmax. Decode gathers the selected keys and the visible tail into
+   a compact sequence.
 
-Reusable ideas: score completed compressor blocks rather than individual tokens (4x fewer
-candidates); use a positive-part weighted multi-head score with a deterministic
-descending-score/ascending-position tiebreak; keep a fixed top-K group budget plus a live tail;
-share one keep bitmap between prefill masking and decode gather; template the sort on group count
-to avoid dynamic-size shared-memory sort overhead.
+### Longer histories on Hy4.1
 
-## Why it fits the hardware and the model
-
-- **4-token compression cuts the candidate count.** Grouping history into completed 4-token blocks
-  means the scorer ranks groups, not tokens, reducing candidates by 4x and making a shared-memory
-  sort of at most 4,096 entries practical on gfx1151.
-- **The positive-part multi-head score is cheap and stable.** Computing the group score from 16
-  heads with a positive-part dot and per-query, per-head weight fits the 16-head/128-dim key geometry, while
-  the ascending-position tiebreak gives deterministic selections at equal scores.
-- **Prefill and decode share one selection contract.** A shared keep bitmap for prefill masking
-  and compact gather for decode keeps the selected history identical across both paths and avoids
-  gathering unselected keys during decode.
-- **Bound the value pass, not the index scan.** Keeping 511 groups plus the live tail caps
-  the number of selected values. The original bitonic sort needed a host fallback beyond
-  16,384 positions. The later Hy4.1 indexer handles longer histories on the GPU.
+The original bitonic sort needed a host fallback beyond 16,384 positions. Hy4.1
+finds the threshold on the GPU. It reads each score row once for up to 4,096 groups.
+Beyond that, a sample supplies a lower bound for a second pass. Ties can force a
+full threshold search. The [fused attention kernel](<./one-pass-prefill-attention-selected-history.md>)
+reads the selected groups in position order.
 
 ## Results
 
-The later Hy4.1 indexer selects by threshold instead of sorting all groups. It reads
-one score row once through 4,096 groups. For longer histories, a sample supplies a
-lower bound for another pass; ties can force a full threshold search. This preserves
-the same group IDs, including tied cases. For 512 queries in one layer, scoring plus
-selection took 0.86 → 0.44 ms at 16,384 positions and 5.36 → 2.80 ms at 122,880.
-The [one-pass consumer](<./one-pass-prefill-attention-selected-history.md>) uses those
-groups in position order rather than score order.
+On Hy4.1, scoring and selection for 512 queries in one layer fell from 0.86 to
+0.44 ms at 16,384 positions and from 5.36 to 2.80 ms at 122,880. Separately,
+[reading selected rows directly](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-sparse-prefill-XDp6QIV4pWLv.md)
+from position 6,144 raised prefill from 318.6 to 360.9 tok/s at 16,393 tokens.
+Starting at position 2,048 slowed short prompts.
 
 Measured on gfx1151 (Radeon 8060S), Nace Hy4 Flash Q4_K_M, greedy, FP32 cache, concurrency 1, no
 speculation, context 2304, depths 2048, 33 outputs, 3 repeats, execution-profile fast, same prompt
@@ -157,21 +135,10 @@ The first 30 of 33 greedy outputs agreed with the reference; the paths differed 
 
 Component validation covered selection, mask and gather at boundaries, tied scores, and positions
 8,702 and 16,383; live checks covered finite logits and teacher tokens at 2,047-2,049, reset,
-repeated public generation and all 12 sparse layers. The component checks passed and re-ran clean.
-
-Production status: kept as a production feature. The end-to-end multipliers above measure the
-whole session change, including faster projections and device-side session work, so they are not
-isolated to sparse history; selection, mask and gather were verified independently.
+repeated public generation and all 12 sparse layers. Those checks passed. The session
+comparison also includes faster projections and moving session work to the GPU.
 
 ## Tradeoffs and pitfalls
-
-- **The end-to-end speedup is confounded.** The host-to-device session change also includes faster
-  projections and device-side session work, so do not attribute the full prefill/decode gain to
-  sparse history alone. Keep component-level selection/mask/gather verification separate from the
-  session-level result.
-- **Greedy agreement is not complete.** The paths matched the first 30 of 33 greedy outputs and
-  differed at output 31. This is not a bit-exact claim and does not replace a full model-quality or
-  retrieval gate.
 - **Bound the selection workspace.** In Hy4.1, beyond 65,536 tokens the indexer scores
   and selects 128 queries at a time in one reusable buffer. At 122,880 tokens, smaller
   pieces of 64 and 32 queries took 2.89 and 3.54 ms per 512 queries versus 2.55 ms for 128.
@@ -186,7 +153,7 @@ isolated to sparse history; selection, mask and gather were verified independent
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-history-scoring-KN6KxHtKQk3Z.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/hy4_glue.hip>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-history-index-I8tTtqECUpTB.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-history-selection-cvIy8SkyLHPF.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-history-per-chunk-xqKHGyMwpTBa.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-sparse-prefill-XDp6QIV4pWLv.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-history-scoring-KN6KxHtKQk3Z.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/hy4_glue.hip>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-history-index-I8tTtqECUpTB.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-history-selection-cvIy8SkyLHPF.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-history-per-chunk-xqKHGyMwpTBa.md>)
 
 ## Related techniques
 

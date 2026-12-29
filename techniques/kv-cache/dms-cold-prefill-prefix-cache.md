@@ -47,9 +47,9 @@ lineage:
   confidence: high
   source_urls:
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/API.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/ENVS.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kvcache/dms_prefix.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/API.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/ENVS.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kvcache/dms_prefix.py
 ---
 
 ## What it does
@@ -135,7 +135,7 @@ The measurements here concern compact DMS state. For ordinary paged prefix reuse
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/API.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/ENVS.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kvcache/dms_prefix.py>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/API.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/ENVS.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kvcache/dms_prefix.py>)
 
 ## Related techniques
 

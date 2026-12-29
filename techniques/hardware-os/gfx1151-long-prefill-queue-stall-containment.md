@@ -5,12 +5,11 @@ category: hardware-os
 secondary_categories:
   - serving-system
   - methodology
-summary: On Radeon 8060S (gfx1151), a single-process 128K prefill can stop retiring work at about
-  100% activity, 2.9 GHz and 41-59 W with no driver timeout or reset. Queue count changes risk
-  rather than eliminating it, so keep an explicit queue policy with process-level provenance, use
-  the qualified per-layer host-drain or conservative kernel-isolation containment paths only as
-  explicit slower options, and constrain published long-context rows while the stack bug is open.
-  A watchdog freed 83 of 83 reproduced stalls by remapping the process's compute queues.
+summary: >-
+  On a Radeon 8060S, a 128K prefill can stop advancing while the GPU reports nearly
+  100% activity at 2.9 GHz and 41–59 W. Waiting after each layer or restricting kernel
+  selection helped in repeated trials. Changing the queue count alone did not prevent
+  stalls. A separate watchdog recovered all 83 stalls in a model-free reproducer.
 hardware:
   - Radeon 8060S (gfx1151)
 hardware_features:
@@ -56,8 +55,8 @@ lineage:
   confidence: medium
   source_urls:
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/DEBUG-GFX1151-STALL.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/BENCHMARK-HARNESS-NOTES.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/DEBUG-GFX1151-STALL.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/BENCHMARK-HARNESS-NOTES.md
     - https://github.com/ROCm/ROCm/issues/6437
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-queue-remap-IzGPpG8ItO9E.md
     - https://github.com/shisa-ai/hipEngine/commit/a400b31e52
@@ -164,20 +163,17 @@ claims, and use the containment path as an explicit operator choice.
   does not prove the untraced default is stable.
 - Upstream references describe the gfx11 queue-retirement class as still under development; check
   the issue and firmware/stack versions before revisiting the hazard or removing containment.
-- The [KFD queue-remap watchdog](<./kfd-compute-queue-remap-stall-recovery.md>) can
-  free a blocked call without resubmitting it. Keep monitoring progress and testing
-  repeated long prefills.
-- Do not count every hang as this hazard. A later two-server hang that
-  [121 remaps did not free](https://github.com/shisa-ai/hipEngine/commit/a400b31e52) was
-  [traced to a fused Qwen4 kernel](https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46)
-  that waited for its own unstarted workgroups. Removing that kernel fixed the hang. The
-  queue stall described here is a separate problem and is still open.
+- The [KFD watchdog](<./kfd-compute-queue-remap-stall-recovery.md>) can restart a
+  stalled queue without resubmitting the blocked call. In a separate [two-server hang](https://github.com/shisa-ai/hipEngine/commit/a400b31e52),
+  121 remaps in the first 240 s restored the same waiting waves. A fused Qwen4 kernel
+  needed every wave slot, but a second server kept using the last four. [Removing that kernel](https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46)
+  fixed the grid deadlock. The cause of the intermittent queue stall remains unknown.
 
 <!-- BEGIN GENERATED REFERENCES -->
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/DEBUG-GFX1151-STALL.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/BENCHMARK-HARNESS-NOTES.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-queue-remap-IzGPpG8ItO9E.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/commit/a400b31e52>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/DEBUG-GFX1151-STALL.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/BENCHMARK-HARNESS-NOTES.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-queue-remap-IzGPpG8ItO9E.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/commit/a400b31e52>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46>)
 - [github.com/rocm/rocm/issues/6437](<https://github.com/ROCm/ROCm/issues/6437>)
 
 ## Related techniques

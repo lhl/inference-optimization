@@ -57,11 +57,11 @@ projects:
     status: default
     date: 2026-12-27
     result: >-
-      RX 7900 XTX Qwen4 UD-IQ3_XXS DFlash2 selector confidence plus verifier kernel
-      and replay changes, 1-7 drafts: verify 2/3/4/5/6/8 rows
-      16.0/12.7/13.8/18.5/18.9/20.6 -> 12.0/12.9/13.8/14.3/15.5/17.8 ms; decode
-      conversation/structured/prose 148/228/129 -> 176/366/130 tok/s at 8K and
-      150/362/134 at 262K; geometric mean 176 tok/s over 14 prompts.
+      RX 7900 XTX Qwen4 UD-IQ3_XXS: choosing 1–7 DFlash2 drafts per cycle, changing
+      the verifier kernels and adding replay raised decode at 8K from 148 to 176 tok/s
+      for conversation, 228 to 366 for structured output and 129 to 130 for prose.
+      At 262,144 tokens the rates were 150, 362 and 134 tok/s respectively. The
+      comparison included a fused kernel that hipEngine subsequently removed.
 lineage:
   origin: "q4x's cumulative-probability cutoff and volta's p^j rule are original to those projects (no
     outside source cited; volta's was inspired by DeepSeek DeepInfer's confidence-scheduled
@@ -78,6 +78,8 @@ lineage:
     - https://github.com/sgl-project/sglang/pull/46190
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-dflash2-verify-width-77b9PWuQNGPr.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-draft-confidence-width-91ABlvAL5Lvb.md
+    - https://github.com/shisa-ai/hipEngine/commit/38a8072fc7
+    - https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46
 ---
 
 ## What it does
@@ -131,11 +133,25 @@ fell below 0.25. Across 18 prompts × 96 tokens × three alternating repeats, me
 rose from 28.74 to 30.08 tok/s with 54/54 matching greedy outputs. This differs from the
 Qwen4 test, which changed both verification width and the kernels used to verify.
 
-On Qwen4 the controller chose one to seven drafts to maximize expected committed
-tokens per unit of time. Selector probabilities above 0.99 corresponded to 0.99
-acceptance, while the 0.90–0.97 bin saw 0.89. Test every resulting shape: the fused
-read hung at seven **rows** when the runtime reported 14 resident blocks but only 12
-fit. The fix capped residency, not the number of rows.
+On [Qwen4 with DFlash2](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-draft-confidence-width-91ABlvAL5Lvb.md),
+the controller chose one to seven drafts to maximize expected committed tokens per
+unit of time. Selector probabilities above 0.99 corresponded to 0.99 acceptance;
+the 0.90–0.97 range saw 0.89. The geometric mean was 176 tok/s over 14 prompts.
+
+| Verification rows | Before (ms) | Width, kernel and replay changes (ms) |
+|---:|---:|---:|
+| 2 | 16.0 | 12.0 |
+| 3 | 12.7 | 12.9 |
+| 4 | 13.8 | 13.8 |
+| 5 | 18.5 | 14.3 |
+| 6 | 18.9 | 15.5 |
+| 8 | 20.6 | 17.8 |
+
+At seven rows the fused read hung: the runtime reported space for 14 blocks but
+only 12 fit. The experiment capped the grid. That cap could not reserve slots
+against another process. hipEngine [removed the fused read](https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46)
+and [extended the separate residual kernel](https://github.com/shisa-ai/hipEngine/commit/38a8072fc7)
+to eight rows. The table describes the earlier experiment.
 
 | Project | Setting | Measurement |
 |---|---|---|
@@ -170,7 +186,7 @@ prose, not that it beats the best fixed k for either.
 - [D-cut: Adaptive Verification Depth Pruning for Batched Speculative Decoding](<https://arxiv.org/abs/2607.14647>)
 - [deepseek-ai/DeepInfer](<https://github.com/deepseek-ai/DeepInfer/blob/main/doc/inference_deployment_qa.md>)
 - [\[Feat\] spec: confidence-scheduled compact verify for DFLASH](<https://github.com/sgl-project/sglang/pull/46190>)
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-dflash2-verify-width-77b9PWuQNGPr.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-draft-confidence-width-91ABlvAL5Lvb.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-dflash2-verify-width-77b9PWuQNGPr.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-draft-confidence-width-91ABlvAL5Lvb.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/commit/38a8072fc7>), [Citation 4](<https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46>)
 
 ## Related techniques
 

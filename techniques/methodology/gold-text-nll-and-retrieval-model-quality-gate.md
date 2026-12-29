@@ -51,13 +51,11 @@ projects:
     status: default
     date: 2026-12-27
     result: >-
-      52-text gate with 95% margins: Hy4 Flash GGUF +0.0014 +/- 0.0027, Hy4.1 -0.0005 +/- 0.0020,
-      Qwen4 +0.0012 +/- 0.0038, UD-IQ3_XXS W7900 BF16 KV +0.0025 +/- 0.0036 and RX 7900 XTX
-      INT8 KV +0.0028 +/- 0.0041. W7900 UD-Q4_K_XL BF16 KV +0.0054 +/- 0.0040 failed
-      the 0.005 mean limit despite 16/16 retrieval.
-      Split-BF16 dense unpack was rejected: FP16-split -0.0004 +/- 0.0021, so more precision did
-      not lower loss. Residual 8-value/thread and F16 dense retests passed after earlier
-      0.0276/0.0282 NLL failures; FP32 block scores reduced loss above plain from 0.005 to 0.003.
+      The 52-text gate reports mean ΔNLL with 95% margins. On the W7900, Qwen4
+      UD-Q4_K_XL with BF16 KV failed the 0.005 nats/token mean limit at +0.0054 ±
+      0.0040 despite 16/16 retrieval. A more precise split-BF16 product did not
+      reduce measured loss. On gfx1151, Hy4 Flash passed after the mixed-language
+      sample grew from two texts to 16, with no kernel change.
 lineage:
   origin: "hipEngine production quality gate rewrite (docs/EXECUTION-PROFILES.md, 2026-12-11) and
     scripts/quality_gate.py, with the Qwen4 round-off envelope study of 2026-12-10"
@@ -66,9 +64,12 @@ lineage:
   confidence: high
   source_urls:
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/EXECUTION-PROFILES.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/scripts/quality_gate.py
-    - https://github.com/shisa-ai/hipEngine/commit/1fee1e72d4
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/EXECUTION-PROFILES.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/scripts/quality_gate.py
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-dense-unpack-precision-7mCsRcicX1kL.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-nemochonk-residual-vectors-retest-OYfLf54VFmbu.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-35b-dense-f16-retest-4IvZDW6w8gu5.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-check-replay-ihQTr9oPWOOs.md
     - https://github.com/shisa-ai/hipEngine/commit/e4ca6271e5
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-27-gfx1100-qwen4-quality-52-texts/README.md
     - https://github.com/shisa-ai/hipEngine/commit/246ec1a8e8
@@ -76,17 +77,12 @@ lineage:
 
 ## What it does
 
-Perplexity on arbitrary text mixes a model's own uncertainty with a change's error. Strict-relative
-KL and top-1 agreement look cleaner, but on deep hybrid MoE and sparse-attention models a tiny
-floating-point reorder can flip a router top-k or sparse index and move full-vocabulary KL by
-nats. A gate built on those numbers behaves like a bit-exactness test and rejects every
-matrix-core kernel.
-
-This gate measures what the model is actually used for. It teacher-forces both the candidate
-profile and `strict` through committed gold answers, compares the gold tokens' log-probabilities
-and long-retrieval answers, and treats strict-relative KL, top-1 and free-running generated-ID
-equality as diagnostics that localize drift, never as the decision. Before trusting absolute
-limits, it measures the reference's own one-ulp round-off envelope.
+A small rounding difference can change which experts or history rows a model selects.
+The resulting logits may disagree even when both implementations predict the reference
+text equally well. hipEngine scores the same fixed answers under the candidate and
+`strict` profiles, then checks retrieval on long prompts. The decision uses the change
+in negative log-likelihood (ΔNLL) and retrieval accuracy. KL divergence, top-1 agreement
+and generated token IDs help locate differences.
 
 ## How it works
 
@@ -104,7 +100,7 @@ category weights when pooling scores so extra examples do not dilute other categ
 Only the first gold file and retrieval suite run on every determinism repeat. The added
 texts run once per arm.
 
-The [gate implementation](https://github.com/shisa-ai/hipEngine/blob/main/scripts/quality_gate.py)
+The [gate implementation](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/scripts/quality_gate.py)
 reports a 95% half-width from variation across texts, not repeated runs of the same text.
 Positive ΔNLL means the candidate assigns less likelihood to the gold tokens. An interval
 that includes both zero and losses above the limit is inconclusive. Report that uncertainty
@@ -152,6 +148,35 @@ reproducibility, so they rejected every arithmetic change by construction.
 
 ## Results
 
+### Expanded suite, December 27
+
+The [gfx1151 results](https://github.com/shisa-ai/hipEngine/commit/e4ca6271e5) and
+[gfx1100 results](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-27-gfx1100-qwen4-quality-52-texts/README.md)
+compare production with `strict` on 52 texts. Positive values mean higher loss.
+
+| Device | Model and configuration | ΔNLL ± 95% margin (nats/token) |
+|---|---|---:|
+| Radeon 8060S | Hy4 Flash Q4_K_M | +0.0014 ± 0.0027 |
+| Radeon 8060S | Hy4.1 Flash INT4 | −0.0005 ± 0.0020 |
+| Radeon 8060S | Qwen4 UD-Q4_K_XL | +0.0012 ± 0.0038 |
+| W7900 | Qwen4 UD-IQ3_XXS, BF16 KV | +0.0025 ± 0.0036 |
+| RX 7900 XTX | Qwen4 UD-IQ3_XXS, INT8 KV | +0.0028 ± 0.0041 |
+| W7900 | Qwen4 UD-Q4_K_XL, BF16 KV | +0.0054 ± 0.0040 |
+
+For Hy4 Flash, the mixed Japanese/English result changed from +0.0254 on two texts
+to +0.0016 ± 0.0092 on 16. The original texts scored the same. Two previously
+rejected changes also passed the expanded test: eight values per thread for Nano
+residuals and FP16 dense products for Qwen4. Their earlier mixed-language losses
+were +0.0276 and +0.0282 respectively.
+
+The [W7900 precision test](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-dense-unpack-precision-7mCsRcicX1kL.md)
+found a difference of −0.0004 ± 0.0021 nats/token for FP16 minus split BF16.
+A [separate Qwen4 verifier test](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-check-replay-ihQTr9oPWOOs.md)
+on gfx1151 used 800 tokens and plain decode as its reference. Changing block scores
+from FP16 to FP32 reduced excess loss from 0.005 to 0.003 nats/token.
+
+### Earlier controls and model tests
+
 - Qwen4-35B-A3B one-ulp control on gfx1151 (short suite: 18 prompts, 24 decode steps, 450 rows,
   five seeds; long suite: 100 rows): strict mean KL moved 7.3e-3 to 1.12e-2 on the short suite and
   9.1e-3 to 1.54e-2 on the long rows, with 11-17 of 450 and 2-6 of 100 top-1 tokens flipped. The
@@ -188,7 +213,7 @@ reproducibility, so they rejected every arithmetic change by construction.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/EXECUTION-PROFILES.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/scripts/quality_gate.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/commit/1fee1e72d4>), [Citation 5](<https://github.com/shisa-ai/hipEngine/commit/e4ca6271e5>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-27-gfx1100-qwen4-quality-52-texts/README.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/commit/246ec1a8e8>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/EXECUTION-PROFILES.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/scripts/quality_gate.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-dense-unpack-precision-7mCsRcicX1kL.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-nemochonk-residual-vectors-retest-OYfLf54VFmbu.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-35b-dense-f16-retest-4IvZDW6w8gu5.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-check-replay-ihQTr9oPWOOs.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/commit/e4ca6271e5>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-27-gfx1100-qwen4-quality-52-texts/README.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/commit/246ec1a8e8>)
 
 ## Related techniques
 

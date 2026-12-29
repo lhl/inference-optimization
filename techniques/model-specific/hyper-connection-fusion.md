@@ -170,11 +170,12 @@ per-kernel time more than it saved in launches, inside a CUDA graph where launch
 
 ## Results
 
-Hy4.1 on gfx1151 kept the four residual streams of **one token** in registers per
-workgroup. Increasing that to two or four tokens was slower. Passing packed FP16
-between gates was a separate change: it avoids a round trip through FP32 storage but
-changes the rounding point. Its throughput comparison should not be added to the
-single-token gate timing as if both measured the same stage.
+On gfx1151, Hy4.1 kept one token's four residual streams in registers per workgroup.
+For 4,096 tokens, the gate took 2.79 ms with one token per workgroup and 4.10, 4.68
+and 5.28 ms with two, three and four. Storing streams in FP16 between gates changed
+rounding and cut the gate from 2.82 to 1.74 ms in a separate test. Once the streams
+were FP16, packing them inside the gate eliminated two kernels and preserved the
+previous output bits.
 
 | Project | Change | Conditions | Result |
 |---|---|---|---|

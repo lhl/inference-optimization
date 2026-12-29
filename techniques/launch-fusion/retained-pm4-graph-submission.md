@@ -57,7 +57,7 @@ lineage:
   confidence: high
   source_urls:
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/PM4.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/PM4.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-qwen4-gfx1100-replay-restored-9g2af89eCXRF.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-check-replay-ihQTr9oPWOOs.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-replay-overlap-ltNhGCZ2U3Sn.md
@@ -87,16 +87,16 @@ The measured win grows when the GPU is waiting on submission rather than math: t
 
 ## Results
 
-**Do not mix up replay and upload savings.** On the RX 7900 XTX, [enqueuing the
+**Asynchronous uploads.** On the RX 7900 XTX, [enqueuing the
 per-step upload](https://github.com/shisa-ai/hipEngine/commit/5320ddac03) rather than waiting for the copy
 changed plain Qwen4 decode from 114.8 to 116.6 tok/s with 7,000 identical tokens. The
 following kernels were already ordered after the upload on the same stream.
 
-**Qwen4 draft checks on gfx1151.** Capture after a shape recurs, and bucket block
-scores by the next power of two above the required count rather than the full cache
-capacity. With room for 131,072 tokens, scoring the whole capacity took back most of
-the gain. The server test used 256 outputs, two old/new pairs in opposite order, and a
-35 W power limit. The last prompt used different text.
+**Qwen4 draft checks on gfx1151.** hipEngine captured a graph on the eighth check
+of a given shape. It rounded the required block count up to a power of two. Scoring
+all blocks in a 131,072-token cache consumed 65 of the 69 ms saved. The server test
+used 256 outputs per prompt, two old/new pairs in opposite order and a 35 W power
+limit. The longest prompt used different text.
 
 | Prompt tokens | First pair (tok/s) | Second pair (tok/s) |
 |---:|---:|---:|
@@ -104,8 +104,8 @@ the gain. The server test used 256 outputs, two old/new pairs in opposite order,
 | 2,727 | 55.4 → 61.9 | 56.1 → 67.6 |
 | 14,198 | 28.7 → 34.8 | 29.0 → 36.9 |
 
-Replay matched individual launches bit for bit at 2–8 rows. This does not establish
-bit identity with the old implementation, which used FP16 rather than FP32 block scores.
+Replay matched individual launches bit for bit at 2–8 rows using FP32 block scores.
+The earlier implementation used FP16 scores.
 
 | Workload (W7900 / gfx1100) | HIP graph | Retained PM4 | Result |
 | --- | ---: | ---: | --- |
@@ -129,7 +129,7 @@ A direct-AQL oracle that emits one architected AQL dispatch per node is slower t
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/PM4.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-qwen4-gfx1100-replay-restored-9g2af89eCXRF.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-check-replay-ihQTr9oPWOOs.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-replay-overlap-ltNhGCZ2U3Sn.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/5320ddac03>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/PM4.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-qwen4-gfx1100-replay-restored-9g2af89eCXRF.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-check-replay-ihQTr9oPWOOs.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-replay-overlap-ltNhGCZ2U3Sn.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/5320ddac03>)
 
 ## Related techniques
 

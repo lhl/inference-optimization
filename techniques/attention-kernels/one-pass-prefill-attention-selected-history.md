@@ -6,11 +6,10 @@ secondary_categories:
   - prefill-batching
   - model-specific
 summary: >-
-  Run scores, sink softmax and values in one pass over FP16 tiles with FP32 accumulation and
-  no stored score matrix. Queries stream through local memory; selected-history rows are
-  ranked by FP16 products and softmax is reduced across lanes. On gfx1151 Hy4.1, 512-row
-  sliding/shared attention fell 2.03/2.60 -> 1.50/2.25 ms, 4,096-token prefill rose
-  1,018 -> 1,050 tok/s, and selected-history attention fell 3.73 -> 2.69 ms.
+  Fuse attention scores, softmax and the weighted value sum without storing a score
+  matrix. When each token selects different keys, group heads of one token instead
+  of queries of one head. On gfx1151 this kernel took 2.69 ms for 512 Hy4.1 queries
+  at 16K depth after changes to query staging and softmax, down from 3.73 ms.
 hardware:
   - Radeon 8060S (gfx1151, Strix Halo RDNA3.5 APU)
 hardware_features:
@@ -29,7 +28,7 @@ model_features:
   - latent key/value width 512 and key width 576
   - 4-token history groups
   - 511 selected history groups past 2,048 positions
-  - sparse global attention from 6,144 positions
+  - separate compact score/value path from position 6,144
 bottleneck: compute
 related:
   - hy4-positive-group-sparse-history
@@ -44,23 +43,26 @@ projects:
     status: default
     date: 2026-12-26
     result: >-
-      gfx1151 Hy4.1 one-pass prefill attention: scores, sink softmax and values in one pass
-      over FP16 tiles with FP32 accumulation, no score matrix, queries streamed through local
-      memory, 16 waves x 32 ranks in 192 registers, selected-history rows ranked by FP16
-      products, and softmax reduced across lanes. 512-row sliding/shared history 2.03/2.60 ->
-      1.50/2.25 ms; whole 4,096-token prefill 1,018 -> 1,050 tok/s. Window 1.50 -> 1.23 ->
-      1.10 ms; whole 4,096 1,085 -> 1,102 tok/s, 16,384 1,055 -> 1,079 tok/s. Selected-history
-      streaming 3.73 -> 2.92 -> 2.69 ms; whole 4,096 1,049 -> 1,069 tok/s, 16,384 1,034
-      tok/s (no baseline reported). Four tiles with interleaved rows was about 5% faster
-      (2.74 -> 2.61 ms) but rejected as too small a gain; 10-12-wave variants were slower.
+      Hy4.1 on gfx1151: staging queries in local memory, using 16 waves and splitting
+      softmax across lanes cut 512-row sliding attention from 2.03 to 1.50 ms and shared
+      attention from 2.60 to 2.25 ms. Prefill rose from 1,018 to 1,050 tok/s at 4,096
+      tokens. Loading operands in only half the lanes produced NaNs.
+  - project: hipengine
+    status: default
+    date: 2026-12-26
+    result: >-
+      In a separate global attention path, reading selected rows directly from position
+      6,144 changed prefill from 405.8 to 407.5 tok/s at 4,105 tokens and from 318.6 to
+      360.9 at 16,393. A cold 193,297-token prompt ran at 276 tok/s. Starting at
+      position 2,048 slowed short prompts.
   - project: hipengine
     status: default
     date: 2026-12-27
     result: >-
-      gfx1151 Hy4.1 sparse global attention from 6,144 positions: 4,105-token prefill
-      405.8 -> 407.5 tok/s and 16,393-token prefill 318.6 -> 360.9 tok/s; 193,297-token cold
-      prompt ran at 276 tok/s. Starting sparse attention at 2,048 positions slowed short
-      prompts and was rejected. Half-lane variants produced NaN and were rejected.
+      Hy4.1 on gfx1151: the unrolled window kernel took 1.10 ms instead of 1.50 ms.
+      Streaming queries plus a new softmax cut selected-history attention from 3.73
+      to 2.69 ms. A later four-tile variant with interleaved rows saved 5% of a stage
+      that accounted for 6% of prompt time. hipEngine kept the simpler kernel.
 lineage:
   origin: >-
     hipEngine adapted online softmax to Hy4.1 prefill on gfx1151. Its implementation notes
@@ -75,61 +77,46 @@ lineage:
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-attention-half-lanes-DFTKkhR0Pd7q.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-selected-four-tiles-VJFiM7.md
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/attention/hy4_fused.hip
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-HY4.1-FLASH.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/attention/hy4_fused.hip
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-HY4.1-FLASH.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-attention-16-waves-b105bpaizpdR.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-selected-queries-NsiZs4.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-sparse-prefill-XDp6QIV4pWLv.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-window-attention-HgzbW5.md
     - https://github.com/shisa-ai/hipEngine/commit/46f6b36690
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/hy4_attention.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/hy4_attention.py
 ---
 
 ## What it does
 
-Hy4's prefill attention has several overlapping key sets: a sliding window, shared history,
-and a selected-history set of 511 groups past 2,048 positions. Materializing scores between a score kernel and a value
-kernel adds memory traffic. Like FlashAttention, the [fused path](https://github.com/shisa-ai/hipEngine/commit/46f6b36690)
-uses online softmax. Hy4 also needs to include the attention sink in normalization and
-restrict each query to the history it can see.
-
-This kernel runs scores, sink softmax and values in one pass over FP16 tiles with FP32
-accumulation and no stored score matrix. Queries are streamed through local memory in
-512-row pieces, selected-history rows are ranked by FP16 products, and softmax is reduced
-across lanes. Sliding, shared and selected-history paths use different key sets.
+Hy4.1 splits prefill attention into pieces of up to 512 queries. Its [fused kernels](https://github.com/shisa-ai/hipEngine/commit/46f6b36690)
+read FP16 tiles and accumulate in FP32. Online softmax lets each tile update the
+output directly, eliminating a write and a read of the score matrix. Which queries
+share a workgroup depends on whether they can reuse the same keys.
 
 ## How it works
 
 - **Start with the sink.** Initialize the running maximum to the head's sink logit,
   the denominator to one and the weighted value sum to zero. Rescale both sums when
   a new key raises the maximum. The sink contributes mass but no value vector.
-- **Shared keys: split queries.** In the [shared-history kernel](https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/attention/hy4_fused.hip),
+- **Shared keys: split queries.** In the [shared-history kernel](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/attention/hy4_fused.hip),
   one workgroup handles 64 queries of one head. Sixteen waves each score 16 keys per
   round, exchange probabilities in local memory and accumulate 32 output channels each.
   Staging queries in local memory leaves more registers for those accumulators.
+  Lanes split each row's softmax reduction.
 - **Fixed window: fit one round.** For sliding attention, the later 32-query layout
   gives each of nine waves four key tiles. Fitting the whole window in one round
   avoids the three rounds needed by the original 64-query layout.
-- **Different keys per token: split heads.** A separate indexer ranks completed groups
-  with FP16 products. The selected-history workgroup covers **one token and 32 heads**
+- **Different keys per token: split heads.** A [separate indexer](<./hy4-positive-group-sparse-history.md>)
+  ranks completed groups with FP16 products. One workgroup covers one token and 32 heads
   with eight waves. The heads share 511 groups plus the visible part of the current
   group. Stream query fragments through space reused for probabilities instead of
   keeping a separate 36 KiB query copy.
-- **Lane-split softmax.** Softmax normalization is reduced across lanes, avoiding a serial
-  per-row pass and keeping all lanes active.
-- **Separate dispatch decision.** The 6,144-position threshold belongs to the
-  [compact score/value path](https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/hy4_attention.py),
-  not the fused kernel's selection budget. Starting that path at 2,048 hurt short prompts.
 
-## Why it fits the hardware and the model
-
-The kernel never writes scores to device memory, which saves that bandwidth. Holding queries
-in local memory frees registers for the accumulators: 16 waves with 32 output channels each
-fit in 192 registers without spilling.
-
-The selected-history path reads only the 511 selected groups and the current group instead
-of masking the full context.
+The [compact score/value path](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/hy4_attention.py)
+has a separate dispatch threshold. It starts reading selected rows directly at
+position 6,144. The model's selection budget applies earlier, after 2,048 positions.
 
 ## Results
 
@@ -139,16 +126,19 @@ Measured on a Radeon 8060S (`gfx1151`) with Hy4.1 Flash INT4.
 |---|---:|---:|
 | 512-row sliding / shared attention | 2.03 / 2.60 ms | 1.50 / 2.25 ms |
 | Whole 4,096-token prefill | 1,018 tok/s | 1,050 tok/s |
-| Window attention (successive variants) | 1.50 ms | 1.23 -> 1.10 ms |
-| Whole 4,096 / 16,384 prefill with window changes | 1,085 / 1,055 tok/s | 1,102 / 1,079 tok/s |
-| Selected-history attention | 3.73 ms | 2.92 -> 2.69 ms |
-| Whole 4,096-token prefill with selected-history changes | 1,049 tok/s | 1,069 tok/s |
-| Whole 16,384-token prefill with selected-history changes | not reported | 1,034 tok/s |
-| 4,105 / 16,393-token prefill with sparse global start | 405.8 / 318.6 tok/s | 407.5 / 360.9 tok/s |
+| Window attention, nine waves and then loop unrolling | 1.50 ms | 1.23 → 1.10 ms |
+| Window changes, 4,096-token prefill | 1,085 tok/s | 1,102 tok/s |
+| Window changes, 16,384-token prefill | 1,055 tok/s | 1,079 tok/s |
+| Selected-history attention, streaming and then softmax changes | 3.73 ms | 2.92 → 2.69 ms |
+| Whole 4,096-token prefill with selected-history and block-gate changes | 1,049 tok/s | 1,069 tok/s |
+| Whole 16,384-token prefill with selected-history and block-gate changes | not reported | 1,034 tok/s |
+| Compact path from position 6,144, prompt of 4,105 tokens | 405.8 tok/s | 407.5 tok/s |
+| Compact path from position 6,144, prompt of 16,393 tokens | 318.6 tok/s | 360.9 tok/s |
 
-The selected-history comparison used 512 queries at 16K depth with groups selected by
-real text. Streaming alone took 2.92 ms. Changing softmax alone regressed to 4.25 ms;
-combining the two took 2.69 ms. The whole-prompt results also include other stages.
+The [selected-history comparison](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-selected-queries-NsiZs4.md)
+used 512 queries at 16K depth with groups selected from text (median of five).
+Streaming alone took 2.92 ms. Changing softmax alone took 4.25 ms; together the
+changes took 2.69 ms. The whole-prompt runs also changed the [block gate](<../model-specific/hyper-connection-fusion.md>).
 
 ## Tradeoffs and pitfalls
 
@@ -161,9 +151,8 @@ combining the two took 2.69 ms. The whole-prompt results also include other stag
 - **Selected-history variants interact.** In a [later kernel-only test](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-selected-four-tiles-VJFiM7.md),
   the shipped kernel took 2.74 ms. Four key tiles per wave took 3.05 ms and interleaved
   history rows 2.76 ms, but both together took 2.61 ms. hipEngine rejected the combination
-  because it saved 5% of a stage that is 6% of the prompt. In the
-  earlier streaming test, limits of 10 and 12 waves were slower (3.97 and 4.76 ms) and
-  spilled registers. Measure combinations directly.
+  because that stage accounted for only 6% of prompt time. In the streaming test,
+  limits of 10 and 12 waves per SIMD led to register spills (3.97 and 4.76 ms).
 - **Check masked data as well as scores.** Zero out unused value rows when scratch
   may be uninitialized. A zero probability multiplied by a NaN still produces a NaN.
 
@@ -171,7 +160,7 @@ combining the two took 2.69 ms. The whole-prompt results also include other stag
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-attention-half-lanes-DFTKkhR0Pd7q.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-selected-four-tiles-VJFiM7.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/attention/hy4_fused.hip>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-HY4.1-FLASH.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-attention-16-waves-b105bpaizpdR.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-selected-queries-NsiZs4.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-sparse-prefill-XDp6QIV4pWLv.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-window-attention-HgzbW5.md>), [Citation 11](<https://github.com/shisa-ai/hipEngine/commit/46f6b36690>), [Citation 12](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/hy4_attention.py>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-attention-half-lanes-DFTKkhR0Pd7q.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-selected-four-tiles-VJFiM7.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/attention/hy4_fused.hip>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-HY4.1-FLASH.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-attention-16-waves-b105bpaizpdR.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-selected-queries-NsiZs4.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-sparse-prefill-XDp6QIV4pWLv.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-window-attention-HgzbW5.md>), [Citation 11](<https://github.com/shisa-ai/hipEngine/commit/46f6b36690>), [Citation 12](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/hy4_attention.py>)
 
 ## Related techniques
 

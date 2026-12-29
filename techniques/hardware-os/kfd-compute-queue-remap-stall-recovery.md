@@ -6,11 +6,9 @@ secondary_categories:
   - serving-system
   - methodology
 summary: >-
-  When a blocking HIP call does not return, a watchdog thread remaps the process's KFD compute
-  queues via AMDKFD_IOC_SET_CU_MASK with an all-ones mask. The original call stays outstanding.
-  On gfx1151 this freed 83 of 83 reproduced stalls on the first attempt and kept a 600 s
-  server run at 1,585 requests with one rescue. It cannot free a kernel that
-  deadlocks waiting for its own unstarted workgroups, which caused a later two-server hang.
+  A watchdog remaps stalled compute queues without resubmitting the blocked HIP call.
+  On gfx1151 the first remap freed all 83 stalls in a reproducer. A kernel deadlocked
+  at a grid barrier resumes at the same barrier.
 hardware:
   - Radeon 8060S (gfx1151, Strix Halo RDNA3.5 APU)
 hardware_features:
@@ -41,10 +39,9 @@ projects:
     result: >-
       gfx1151 KFD stall recovery: a watchdog thread remaps the process's compute queues with
       AMDKFD_IOC_SET_CU_MASK while the original HIP call waits. It freed 83 of 83 reproduced
-      stalls on the first attempt; a 600 s server run did 1,585 requests with one rescue.
-      Forced on mostly healthy work, 2 of about 900 remaps left the queue stopped and needed another
-      remap; 30 fresh processes x 10 s confirmed the guard. Enabled by default on gfx1151
-      unless the process has a user CU mask. No elevated privilege required.
+      stalls on the first attempt across 30 fresh processes (10 s each). A server completed
+      1,585 requests in 600 s with one rescue. Two of about 900 forced remaps on mostly
+      healthy work left the queue stopped. The guard retries until the call returns.
   - project: hipengine
     status: rejected
     date: 2026-12-24
@@ -56,9 +53,8 @@ projects:
       code by four bytes did not generalize to other kernels.
 lineage:
   origin: >-
-    Tested in shisa-ai/hipEngine's gfx1151 stall campaign. The queue-remap rescue is a
-    runtime recovery mechanism, not a kernel change; the prevention arms were measured and
-    rejected.
+    hipEngine tested KFD queue remapping on gfx1151 with a model-free Q4 WMMA
+    prefill reproducer and a serving loop.
   credit:
     - shisa-ai/hipEngine contributors
   confidence: high
@@ -66,9 +62,9 @@ lineage:
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-code-position-3Enc8IbBH8tK.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-clock-cap-eqct08ht3UrV.md
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/core/gpu_stall.py
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/DEBUG-GFX1151-STALL.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/DEBUG-GFX1151-SERVING-STALL.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/core/gpu_stall.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/DEBUG-GFX1151-STALL.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/DEBUG-GFX1151-SERVING-STALL.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-queue-remap-IzGPpG8ItO9E.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-clock-gating-off-qjsP4GLOE72E.md
     - https://github.com/shisa-ai/hipEngine/commit/a400b31e52
@@ -77,40 +73,23 @@ lineage:
 
 ## What it does
 
-On gfx1151 a blocking HIP call can stop returning even though the process is otherwise
-healthy. Code alignment, a clock cap and clock gating affected the observed stall rate, but
-no tested kernel schedule or power setting eliminated stalls. Unlike [long-prefill containment](<./gfx1151-long-prefill-queue-stall-containment.md>),
-this approach acts only after a wait exceeds a deadline.
-
-This technique runs a watchdog thread that, when a blocking HIP call exceeds its deadline,
-remaps the process's KFD compute queues using `AMDKFD_IOC_SET_CU_MASK` with an all-ones mask.
-It never resubmits the HIP operation. On the tested workload the first remap freed every reproduced stall; a
-long server run needed only one rescue.
+A gfx1151 compute queue can stop advancing with work still pending and no HIP error.
+While the caller waits, a watchdog asks KFD to unmap and remap the queue. This saves
+and restores the resident waves so the original operation can finish without a GPU
+reset or model reload. The cause of this intermittent stall remains unknown.
 
 ## How it works
 
-- **Watchdog deadline.** The call site arms a watchdog before a blocking HIP call. If the
-  call returns in time, the watchdog disarms. If it does not, the watchdog remaps the
-  process's compute queues.
-- **Queue remap.** `AMDKFD_IOC_SET_CU_MASK` sets all mask bits for each affected compute
-  queue. The resulting remap can restart the queue without tearing down the process.
-- **Repeat the remap only.** While the same call remains blocked, the watchdog attempts
-  another remap after each timeout interval (default two seconds). A remap can leave
-  even a healthy queue stopped.
-- **Preserve compute-unit partitions.** The [guard](https://github.com/shisa-ai/hipEngine/blob/main/hipengine/core/gpu_stall.py)
-  filters the process's compute queues by gfx1151 device ID. It disables recovery when
-  `HSA_CU_MASK` or `ROC_GLOBAL_CU_MASK` is set: writing all ones would override the user's
-  partition. The ioctl requires no elevated privilege on the process's own queues.
-- **Telemetry.** A timeout alone cannot distinguish a hang from slow prefill. Record
-  completion progress independently; see [flight-recorder-intermittent-gpu-stall-localization](<../methodology/flight-recorder-intermittent-gpu-stall-localization.md>).
-
-## Why it fits the hardware and the model
-
-A model-free Q4 WMMA prefill workload reproduced the stall on gfx1151. The stall does not
-depend on a particular checkpoint. Its cause is unknown. Tests varied clock caps, clock
-gating, GFXOFF, prefetch, hardware queue count, per-launch drains and keepalives. Turning
-off all graphics clock gating had the strongest effect, but none eliminated stalls. A
-successful remap lets the process continue without reloading the model.
+1. hipEngine enables the [guard](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/core/gpu_stall.py)
+   by default on gfx1151 unless `HSA_CU_MASK` or `ROC_GLOBAL_CU_MASK` is set. An
+   all-ones mask would override a user's compute-unit partition.
+2. Arm the watchdog before a blocking HIP call. If the call is still waiting after
+   two seconds, enumerate the process's compute queues on the affected gfx1151 devices.
+3. Issue `AMDKFD_IOC_SET_CU_MASK` with an all-ones mask for each queue. KFD remaps
+   the queue even if the mask is unchanged. The process needs no elevated privileges
+   for its own queues.
+4. Repeat at the same interval until the call returns. A forced remap can itself
+   stop a healthy queue. Resubmitting the original operation could apply an update twice.
 
 ## Results
 
@@ -119,13 +98,12 @@ loop.
 
 | Measurement | Result |
 |---|---:|
-| Reproduced stalls freed on first remap | 83 / 83 |
+| Stalls freed on first remap, 30 fresh processes × 10 s | 83 / 83 |
 | Server run | 1,585 requests in 600 s, one rescue |
-| Forced remaps on mostly healthy work | 2 of about 900 left the queue stopped, needed another remap |
-| Fresh-process confirmation | 30 processes x 10 s |
+| Forced remaps on mostly healthy work | 2 of about 900 left the queue stopped; a retry freed the second |
 
 **Settings tried as prevention.** Two interleaved 20 s runs each, counting stalls freed by
-the rescue ([debugging notes](https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/DEBUG-GFX1151-SERVING-STALL.md)):
+the rescue ([debugging notes](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/DEBUG-GFX1151-SERVING-STALL.md)):
 
 | Setting | Stalls / bursts |
 |---|---:|
@@ -143,46 +121,39 @@ earlier 10 s runs, so hipEngine rejected it as a fix. In a separate interleaved 
 2,000 MHz clock cap gave 3 stalls in 2,367 bursts against 20 in 3,836 uncapped
 (one-sided p = 0.0083).
 
-**Limit of recovery: a different hang.** In a [later two-server hang](https://github.com/shisa-ai/hipEngine/commit/a400b31e52),
-both servers stopped for 16 minutes. The guard issued 121 remaps in the first 240 s without
-effect; ending one process freed the other. The [cause was a hipEngine kernel](https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46),
-not the queue stall above. A fused Qwen4 decode kernel spun until every workgroup of its
-launch had started. The launch had 320 workgroups of four waves, which needs all 1,280 wave
-slots on the GPU. The other process held a few slots, so the last workgroup never started. A capture showed 1,276 slots held by this
-kernel and no packets retired from its queue in 12 s. A remap restores the same waiting
-waves, so it cannot help.
-
-The pair hung in 3 of 3 rounds before the fix. Restoring the three separate launches gave the
-same bits, and 7 of 7 later rounds passed without a remap. Plain decode was 1-4% slower;
-decode with drafts was unchanged. See
-[cooperative-finalize-grid-barrier](<../attention-kernels/cooperative-finalize-grid-barrier.md>)
-for when this kind of barrier is safe.
-
-The
-[code-position test](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-code-position-3Enc8IbBH8tK.md)
+The [code-position test](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-code-position-3Enc8IbBH8tK.md)
 found 31 stalls in 2,372 bursts at offset 0 modulo 32 bytes, versus eight in 4,917 at the
 other seven offsets. A four-byte shift saw none in 1,416 bursts, but other kernels still
 stalled.
 
-## Tradeoffs and pitfalls
+## Distinguishing a queue stall from a grid deadlock
 
-- **Do not replay the operation.** A timed-out call can still complete. Resubmitting it
-  can apply an update twice.
-- **Measure successful returns.** A remap count measures attempts, not completed work.
-  Keep an independent no-progress alarm in case repeated attempts fail.
-- **Tell a deadlocked kernel from a stalled queue.** Suspect a kernel waiting on unstarted
-  workgroups when remaps count up without effect, one process holds all compute units while
-  the other has none, and GPU power is unusually low for its clock speed. In a wave capture, one queue holds
-  nearly every slot and its waves are at a few addresses in one kernel. The fix belongs in
-  that kernel, not in the watchdog.
-- **gfx1151-specific.** The guard is active only on gfx1151. Other devices should not issue
-  the ioctl without a reproduced stall.
+A timeout can also mean [slow prefill](<./gfx1151-long-prefill-queue-stall-containment.md>).
+Track [completion markers](<../methodology/flight-recorder-intermittent-gpu-stall-localization.md>)
+independently of the watchdog. If repeated remaps leave one queue holding nearly every
+wave slot, check where those waves are waiting.
+
+In a [two-server incident](https://github.com/shisa-ai/hipEngine/commit/a400b31e52),
+Qwen4 and NemoChonk Nano requests stopped for 16 minutes. The Qwen4 guard issued 121
+remaps in the first 240 s. Ending Qwen4 freed the other server.
+
+The pair hung in three of three trials. In the third, Qwen4 retired no packets in
+12 s while Nano retired 94. Power was low for the GPU clock. The [wave capture](https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46)
+placed 1,276 of 1,280 slots in `qwen4_exp_gr_decode_fused_kernel`: 957 waves waited
+at workgroup barriers and 319 spun in one loop. The kernel needed all 320 four-wave
+workgroups to reach a [grid barrier](<../attention-kernels/cooperative-finalize-grid-barrier.md>).
+Nano kept using the last four slots. Remapping restored the waiting waves without
+letting the missing workgroup start.
+
+Splitting the kernel back into three launches preserved the bits. Six more trials
+with the same pair and one with two Qwen4 servers finished without a remap. Plain
+decode slowed by 1–4%; drafted decode ran at the previous rate.
 
 <!-- BEGIN GENERATED REFERENCES -->
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-code-position-3Enc8IbBH8tK.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-clock-cap-eqct08ht3UrV.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/core/gpu_stall.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/DEBUG-GFX1151-STALL.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/DEBUG-GFX1151-SERVING-STALL.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-queue-remap-IzGPpG8ItO9E.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-clock-gating-off-qjsP4GLOE72E.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/commit/a400b31e52>), [Citation 10](<https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-code-position-3Enc8IbBH8tK.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-clock-cap-eqct08ht3UrV.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/core/gpu_stall.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/DEBUG-GFX1151-STALL.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/DEBUG-GFX1151-SERVING-STALL.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-queue-remap-IzGPpG8ItO9E.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-clock-gating-off-qjsP4GLOE72E.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/commit/a400b31e52>), [Citation 10](<https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46>)
 
 ## Related techniques
 

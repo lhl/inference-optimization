@@ -66,8 +66,9 @@ projects:
     result: >-
       Hy4.1 process_madvise(WILLNEED) readahead before the 64-thread row copy: 4,096 rows for
       one layer 593 -> 189 ms, four layers 1,953 -> 599 ms; whole 4,096-token prefill
-      1,056 -> 1,134-1,144 tok/s. Cached rows moved 34 -> 61 ms (the tradeoff). Row throughput
-      reached 147K rows/s in eight parts/thread at 32 threads versus 117K at 64.
+      1,056 -> 1,134-1,144 tok/s with pages evicted. With pages cached, one layer's
+      copy slowed from 34 to 61 ms. Reading 50,000 random rows in eight parts per
+      thread reached 147K rows/s at 32 threads versus 117K at 64 with one fault per thread.
 lineage:
   origin: Row dedup per chunk is original to dsx (project contributors, 2026-10-17). The chunk-start
     prefetch follows Project Maya's (Peasant Smith's) V4.1 prefill change, which gathers Engram rows
@@ -134,8 +135,8 @@ distinct trigrams (38K distinct rows per layer), the dsx-source code prompt 5,75
 On gfx1151, hipEngine asked the OS to read ahead before copying Engram rows with
 64 threads. With rows evicted first, one layer of a 4,096-token prompt took 189 ms
 instead of 593 ms. With the rows cached, that same helper-thread stage slowed from
-34 to 61 ms. Report both cache states: a cold-table improvement can add work to a
-warm request without changing the output rows.
+34 to 61 ms. Cached prefill changed little, from 1,163 to 1,160 tok/s. For one
+uncached token the extra work did not pay off: 78 ms before, 79–88 ms after.
 
 8K prefill on the test machine (`prefill-bench`, T16 v1 GGUF, one 8,192-token chunk, ctx 262,144, fixed placement, the
 2026-10-25 prefill profile flags; page cache dropped before each process; round 0 cold from NVMe, rounds 1-2 warm;

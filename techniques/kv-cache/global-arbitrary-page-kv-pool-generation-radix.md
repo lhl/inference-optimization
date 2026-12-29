@@ -57,13 +57,13 @@ lineage:
   confidence: high
   source_urls:
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kvcache/global_pool.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kvcache/global_pool.py
     - https://github.com/shisa-ai/hipEngine/blob/67bcfdd0517fb76f6498250f580f52114f0f36d1/hipengine/kvcache/radix.py
     - https://github.com/shisa-ai/hipEngine/commit/fe1f75ac14
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kvcache/prompt_reuse.py
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/CONCURRENCY2.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kvcache/prompt_reuse.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/CONCURRENCY2.md
     - https://github.com/shisa-ai/hipEngine/commit/d769ebc9c1
-    - https://github.com/shisa-ai/hipEngine/blob/main/benchmarks/CHANGELOG.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/benchmarks/CHANGELOG.md
     - https://github.com/shisa-ai/hipEngine/commit/16e53fc55c
 ---
 
@@ -72,11 +72,15 @@ lineage:
 **Implementation scope.** hipEngine [removed the standalone radix indexes](https://github.com/shisa-ai/hipEngine/commit/fe1f75ac14)
 on December 26. No generator used them. The page-ownership rules below describe the
 pool and the earlier [radix implementation](https://github.com/shisa-ai/hipEngine/blob/67bcfdd0517fb76f6498250f580f52114f0f36d1/hipengine/kvcache/radix.py).
-The [shared prompt coordinator](https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kvcache/prompt_reuse.py)
-now decides reuse on migrated paths. The dense backend still rejects pages of the wrong
-generation, codec or prompt.
+The [shared prompt coordinator](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kvcache/prompt_reuse.py)
+decides reuse for the models that adopted it. The dense backend rejects pages of the
+wrong generation, codec or prompt.
 
-Instead of per-request contiguous KV chunks or format-specific pools, a loaded model replica allocates one planned global KV pool set at load time. Pages are fungible within the resolved backend compatibility domain, addressed through stable per-plane pointer tables, and leased arbitrarily to requests, prefix snapshots or in-flight work. A token radix index finds the longest cached complete-page prefix; its entries hold page handles and a storage generation, while the pool owns the bytes, reference counts and eviction state.
+Each model replica allocates a pool at load time. Within a compatible KV layout,
+requests can lease any free pages through stable pointer tables. The pool owns the
+bytes, reference counts and eviction state. In the earlier design, a token radix
+index found the longest cached prefix of complete pages and stored the page handles
+and storage generation.
 
 ## How it works
 
@@ -89,7 +93,10 @@ Instead of per-request contiguous KV chunks or format-specific pools, a loaded m
 
 ## Why it fits the hardware and the model
 
-Full-attention KV is the main dynamic device allocation in long-context serving, and hybrid models also have fixed-size recurrent state that cannot be prefix-sliced. A global arbitrary-page pool makes capacity fungible across requests without copying, while stable pointer tables let captured decode graphs consume changing page IDs. Complete-page radix sharing gives chat traffic the expected prefix-cache win, and explicit page states prevent active, cached and in-flight ownership from being conflated.
+A request can grow into pages released by another request without moving its existing
+KV data. Captured decode graphs read the new page IDs through the same pointer tables.
+Hybrid models also need a matching checkpoint for recurrent state, which cannot be
+sliced at an arbitrary prefix length.
 
 ## Results
 
@@ -97,7 +104,7 @@ Full-attention KV is the main dynamic device allocation in long-context serving,
 prompt per request slot with a default budget of one quarter of free device memory, bounded
 at 1–32 GiB. On gfx1151 with eight Qwen3.8 agents, the second turn fell from 109.2 to
 33.5 s. This tests retention and page allocation together, not [host parking](<./multi-session-prefix-cache-host-parking.md>).
-The [Qwen4 replay series](https://github.com/shisa-ai/hipEngine/blob/main/benchmarks/CHANGELOG.md)
+The [Qwen4 replay series](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/benchmarks/CHANGELOG.md)
 compares different revisions with caching on, each against its own uncached baseline.
 
 - **Long context and changed-page graphs (W7900 / gfx1100, Qwen3.6-35B-A3B UD-Q4_K_M, BF16 KV):** exact c2 at 1K/4K/16K/32K/64K and mixed 1K/4K/32K; under a 134-page global generation an exact 32K survivor coexists with an isolated retryable 4K rejection, regrow changes its table from pages 0-128 to 5-133, records 4 captures / 100 replays / 4 invalidations, bounds the 1K blocker's max ITL at 0.803 s, and drains all 134 pages with zero refs/pins.
@@ -122,7 +129,7 @@ gfx1151. This is a comparison of reuse versus cold execution, not a radix benchm
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kvcache/global_pool.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/67bcfdd0517fb76f6498250f580f52114f0f36d1/hipengine/kvcache/radix.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/commit/fe1f75ac14>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kvcache/prompt_reuse.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/CONCURRENCY2.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/commit/d769ebc9c1>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/main/benchmarks/CHANGELOG.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/commit/16e53fc55c>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kvcache/global_pool.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/67bcfdd0517fb76f6498250f580f52114f0f36d1/hipengine/kvcache/radix.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/commit/fe1f75ac14>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kvcache/prompt_reuse.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/CONCURRENCY2.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/commit/d769ebc9c1>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/benchmarks/CHANGELOG.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/commit/16e53fc55c>)
 
 ## Related techniques
 

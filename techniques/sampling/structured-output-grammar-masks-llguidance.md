@@ -172,11 +172,10 @@ constrained request, which costs most on small models where drafting is a large 
 
 ## Results
 
-**When can constrained requests draft?** In [hipEngine's Qwen4 comparison](https://github.com/shisa-ai/hipEngine/commit/db3dff321d),
-the router stops treating grammar as a reason to reject drafting only if the provider
-verifies it and the engine supports `processed_argmax`. The verifier still applies the
-constraint. This is a routing rule, not evidence that the two projects use the same
-mask library. Both arms passed 63 of 76 tool tasks, not necessarily with identical text.
+**Drafting under a grammar.** [hipEngine's Qwen4 router](https://github.com/shisa-ai/hipEngine/commit/db3dff321d)
+allows drafting when the provider can verify the grammar and the engine supports
+`processed_argmax`. The verifier applies the constraint before choosing the next
+token. With and without drafting, Qwen4 passed 63 of 76 tool tasks. Replies could differ.
 On 15 questions, throughput rose from 27.8 to 37.7 tok/s. On a new 4,336-token prompt,
 the first call instead took 5.0 vs 4.0 s because the drafter also read the prompt.
 
@@ -204,10 +203,9 @@ the batch shape; the remaining gap was not broken down further.
 
 ## Tradeoffs and pitfalls
 
-- **In pocket-engine, constrained and logprob requests never draft.** That is a correctness simplification, not a law: masks for
-  draft positions would have to be computed along the draft chain. With `--ngram` or `--mtp` on, plain rows draft
-  and constrained rows do not, so expect the gap to plain decoding to grow on setups where speculation is a big win
-  (not measured; the published receipt ran without drafting).
+- **In pocket-engine, constrained and logprob requests never draft.** Constrained drafting
+  would require a mask at each draft position. With `--ngram` or `--mtp`, plain rows
+  can draft while constrained rows cannot. The published comparison ran without drafting.
 - **Grammar errors must not stall the batch.** If `compute_mask` fails, the row gets an all-zero mask so the step
   still runs; the error surfaces when `finish` checks the token. Catch schema errors at admission with
   `Matcher::get_error()` so bad requests get a 400 instead of a mid-stream failure.

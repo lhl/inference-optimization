@@ -75,9 +75,9 @@ lineage:
     - https://github.com/shisa-ai/hipEngine/commit/f9189fa8fb
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-gfx1151-moe-one-slot-mtp-n7t7Gk1nOR9E.md
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/nemochonk.py
-    - https://github.com/shisa-ai/hipEngine/blob/main/tests/test_unit_nemochonk.py
-    - https://github.com/shisa-ai/hipEngine/blob/main/tests/test_gpu_nemochonk.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/generation/nemochonk.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/tests/test_unit_nemochonk.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/tests/test_gpu_nemochonk.py
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-28-gfx1151-mtp-capacity-limit-bRFcW8OruXsx.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-spill-depth-dMI2wJaQP2ov.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-nemochonk-adaptive-depth-Cx514deUrCOY.md
@@ -104,26 +104,24 @@ This policy makes the depth decision width-aware and batch-wide. It shortens the
 
 NemoChonk runs a 95B-A7B hybrid GDP linear-attention and sparse-MQA MoE decoder on gfx1151 with a W8/FP8 default, a depth-3 checkpoint MTP head, per-slot state and a resident capacity of eight rows. Batched MTP shares draft and verification weight passes, but the extra verification rows and draft rows grow with width, and acceptance varies sharply across prompts. At width 8 the batch is already wide enough that depth 1 is the right shape; at mixed-acceptance widths 5-7, depth-1 verification can cost more than it saves, which is where target-only AR fallback wins. Synchronizing rows keeps them batched for the shared weight reads and avoids solo tail cycles that lose the batching benefit.
 
-The policy is lossless because it never changes accepted-token selection or arithmetic; it chooses how many drafts to propose and whether to verify at all. Every serving-evidence run checked AR/MTP token IDs at each width.
+The controller changes how many drafts to propose and when to switch to plain decode.
+The serving tests compared autoregressive and MTP token IDs at each batch width.
 
 ## Results
-
-Distinguish simultaneous requests, proposals per request and the maximum position
-that the verifier supports. They changed independently:
 
 - **Batch width.** [Qwen3.8 at capacity four](https://github.com/shisa-ai/hipEngine/commit/958e1f4e61)
   allowed two to four automatic greedy requests to share a cycle. Groups containing a long
   prompt were about even. A lone request did not change.
-- **Proposal depth.** For a [single greedy request](https://github.com/shisa-ai/hipEngine/commit/76e8266f1a),
-  extend three drafts by two when chain probability reaches 0.6. Throughput rose from 27.92
-  to 29.18 tok/s on ten prompts and 27.42 to 28.19 on eight held-out prompts. English prose
-  lost 4%. Separately, fixed depth three beat adaptive depth on NemoChonk Flash (11.72 vs
-  10.99 tok/s), unlike Nano with spilled banks.
+- **Proposal depth.** For [one greedy Qwen3.8 request](https://github.com/shisa-ai/hipEngine/commit/76e8266f1a),
+  the controller extended three drafts by two when chain probability reached 0.6.
+  Throughput rose from 27.92 to 29.18 tok/s on ten prompts and 27.42 to 28.19 on
+  eight held-out prompts. English prose lost 4%. On NemoChonk Flash, fixed depth
+  three beat adaptive depth (11.72 vs 10.99 tok/s on four prompts). Nano with spilled
+  banks ran fastest at fixed depth one.
 - **Verifier capacity.** [Bounding verification by session capacity](https://github.com/shisa-ai/hipEngine/commit/1421c54c23)
   removed a 65,544-position cutoff on gfx1151. Dense Qwen3.8 took 55.4 → 35.4 s at
   65,400+320 tokens and 25.4 → 12.8 s at 66,000+128 (one run each). Explicit MoE MTP at
-  66,000+128 went from failure to 57 cycles. This restores native verification, rather
-  than improving proposal acceptance.
+  66,000+128 completed 57 cycles where verification had previously failed.
 
 NemoChonk on gfx1151, W8/FP8 default, real checkpoint. Single-request bench with 24 greedy tokens, three repeats, default 8192 context:
 
@@ -173,7 +171,7 @@ All-accepted widths 4-7 stayed at 1.185 / 1.124 / 1.138 / 1.038x AR, and AR/MTP 
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/commit/f9189fa8fb>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-gfx1151-moe-one-slot-mtp-n7t7Gk1nOR9E.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/nemochonk.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/main/tests/test_unit_nemochonk.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/main/tests/test_gpu_nemochonk.py>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-28-gfx1151-mtp-capacity-limit-bRFcW8OruXsx.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-spill-depth-dMI2wJaQP2ov.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-nemochonk-adaptive-depth-Cx514deUrCOY.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/commit/958e1f4e61>), [Citation 11](<https://github.com/shisa-ai/hipEngine/commit/76e8266f1a>), [Citation 12](<https://github.com/shisa-ai/hipEngine/commit/1421c54c23>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/commit/f9189fa8fb>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-gfx1151-moe-one-slot-mtp-n7t7Gk1nOR9E.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/generation/nemochonk.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/tests/test_unit_nemochonk.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/tests/test_gpu_nemochonk.py>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-28-gfx1151-mtp-capacity-limit-bRFcW8OruXsx.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-spill-depth-dMI2wJaQP2ov.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-nemochonk-adaptive-depth-Cx514deUrCOY.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/commit/958e1f4e61>), [Citation 11](<https://github.com/shisa-ai/hipEngine/commit/76e8266f1a>), [Citation 12](<https://github.com/shisa-ai/hipEngine/commit/1421c54c23>)
 
 ## Related techniques
 

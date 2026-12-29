@@ -7,11 +7,9 @@ secondary_categories:
   - gemm-gemv
   - prefill-batching
 summary: >-
-  Run native symmetric INT4 group-128 routed experts on FP16 matrix units: stage each token
-  row once per chunk, use 16-row expert tiles and one power-of-two activation scale per 256
-  values, and let gate/up write the packed down-projection input. On gfx1151 Hy4.1, 4,096
-  uniform tokens take 18.6 + 9.0 ms for gate/up + down; sharing unpacked panels through LDS
-  was slower.
+  Pack each token's activations once before routing to INT4 experts. On gfx1151,
+  Hy4.1's gate and up projections read those rows directly for up to 1,024 tokens.
+  Larger chunks run faster when the kernel first gathers packed rows in expert order.
 hardware:
   - Radeon 8060S (gfx1151, Strix Halo RDNA3.5 APU)
 hardware_features:
@@ -40,21 +38,17 @@ projects:
     status: default
     date: 2026-12-26
     result: >-
-      gfx1151 Hy4.1 INT4 experts: read the checkpoint's native symmetric INT4 group-128
-      weights without requantization. Gate/up and down read BF16 scales, use FP16 WMMA
-      with FP32 accumulation, stage each token row once per chunk, and
-      run 16-row expert tiles. A 4,096-token uniform gate/up + down pair takes 18.6 + 9.0 ms;
-      the panel comparison used synthetic packed replay.
+      Hy4.1 on gfx1151, 2,048 tokens: loading weights one step ahead slowed gate/up
+      from 12.2 to 15.3 ms. Scheduling row groups of the same expert on the same
+      output columns together cut the down projection from 6.81 to 5.51 ms.
   - project: hipengine
     status: default
-    date: 2026-12-26
+    date: 2026-12-27
     result: >-
-      Row staging variants: up to 1,024 rows, gate/up picks rows from the staged copy; larger
-      chunks gather rows into expert order first. Decode quantizes a 32-input group to int8
-      once and optionally fuses gate/up SwiGLU. Sharing 128 unpacked columns through LDS was
-      rejected: 5-wave and 8-wave panels were slower than the 18.6 + 9.0 ms shipped kernel.
-      At 2,048 tokens, loading the weights a step ahead slowed gate/up from 12.2 to
-      15.3 ms. Grouping units of the same expert by output columns instead helped down.
+      Hy4.1 on gfx1151: staging each token once raised 4,096-token prefill from
+      1,162 to 1,174 tok/s. In a separate synthetic replay with uniform routing,
+      gate/up took 18.6 ms and down took 9.0 ms at 4,096 tokens. Sharing unpacked
+      weights through local memory slowed both products.
 lineage:
   origin: >-
     Measured in shisa-ai/hipEngine's Hy4.1 Flash INT4 support on gfx1151. The checkpoint uses
@@ -66,56 +60,45 @@ lineage:
   source_urls:
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-expert-load-ahead-Xexz6EGcXFmo.md
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/int4_g128_expert.hip
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-HY4.1-FLASH.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/int4_g128_expert.hip
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-HY4.1-FLASH.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-expert-rows-m3iR7WN7XE1v.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-expert-panel-HEmz0v.md
 ---
 
 ## What it does
 
-Hy4.1's routed experts are stored as symmetric INT4 weights in groups of 128, with BF16
-group scales and no zero point. The routed experts alone occupy 76.6 GB. On a large unified-memory
-system, keeping them packed makes room for the rest of the model. During prefill, a token
-can visit multiple experts, so packing its activation again for each route wastes work.
-
-This technique runs the native group-128 INT4 format directly. It stages each token row once
-per chunk, runs 16-row expert tiles on FP16 WMMA with FP32 accumulation, and scales
-activations with one power-of-two factor per 256 values. Gate and up write their result in the
-packed layout the down projection consumes, and decode quantizes a 32-input group to int8 once
-when the workload benefits.
+Hy4.1 stores routed experts as symmetric INT4 weights with one BF16 scale per 128
+weights and no zero point. During prefill a token can visit multiple experts. Pack
+its activations once, then reuse them for every route. The gate and up projections
+write their combined output in the layout the down projection expects.
 
 ## How it works
 
 - **Match activations to the nibbles.** The
-  [packed matrix](https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/int4_g128_expert.hip)
+  [packed matrix](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/int4_g128_expert.hip)
   stores `q + 8`, even weights in the low nibble and odd weights in the high nibble. Arrange
   each 32-value input as evens then odds so one 16-byte load serves both halves. Prefill
   folds offset removal and the group scale into an FP16 fused multiply-add.
-- **Once-per-chunk row staging.** A staging kernel writes packed rows and scales to device
-  buffers that subsequent kernels can read. Up to 1,024 rows, gate/up selects rows from the
-  staged copy; larger chunks gather rows into expert order first.
-- **16-row expert tiles.** The matrix-unit tile covers 16 rows so routed token-expert pairs
-  share weight loads. Gate/up and down use the same tile geometry; the shipped 4,096-token
-  uniform case takes 18.6 + 9.0 ms.
+- **Choose the row order.** For chunks of up to 1,024 tokens, gate/up selects rows
+  from the staged copy. Larger chunks gather packed rows into expert order first.
+- **16-row expert tiles.** Gate/up and down reuse the same weights across 16 rows
+  routed to one expert. Both use FP16 WMMA with FP32 accumulation.
 - **Power-of-two activation scale.** Stage each 256-value block with its own scale to
   keep magnitudes below 512 in FP16. This spans two 128-weight scale groups.
-- **Packed gate/up output.** Gate/up writes the down-projection input in the packed layout,
-  avoiding a separate repack pass between the two expert matrices.
 - **Decode path.** At small row counts, decode quantizes a 32-input group to int8 once and
   uses the int8 dot-product path; a fused gate/up variant can apply SwiGLU directly.
 
 ## Why it fits the hardware and the model
 
-The
-[Hy4.1 model card](https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-HY4.1-FLASH.md)
-reports 88 GiB for the model before request allocations.
+The [Hy4.1 model card](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-HY4.1-FLASH.md)
+reports 76.6 GB for the packed experts alone and 88 GiB for the whole model before
+request allocations.
 
-gfx1151's FP16 WMMA tile and wave32 execution favor 16-row tiles and row reuse across
-experts. Staging token rows once per chunk removes redundant gathers, while a power-of-two
-scale keeps the activation conversion cheap. Sharing unpacked weight panels through LDS
-slowed all three tested variants. The cause was not isolated.
+A direct read avoids copying a row for every route, but it scatters the reads across
+the staging buffer. At 4,096 tokens the extra gather into contiguous FP16 tiles cost
+less than those scattered reads.
 
 ## Results
 
@@ -127,20 +110,19 @@ probe spilled 96 registers in gate/up, so it did not cleanly isolate load cost.
 | Measurement | Result |
 |---|---:|
 | 4,096 uniform tokens, gate/up + down | 18.6 + 9.0 ms |
-| Shared 128-column LDS panels, 5 waves | 24.9 + 13.2 ms (rejected) |
-| Shared 128-column LDS panels, 6 waves | 26.1 + 13.7 ms (rejected) |
-| Shared 128-column LDS panels, 8 waves | 31.1 + 16.7 ms (rejected) |
+| Shared 128-column panels, 5 waves per SIMD | 24.9 + 13.2 ms |
+| Shared 128-column panels, 6 waves per SIMD | 26.1 + 13.7 ms |
+| Shared 128-column panels, 8 waves per SIMD | 31.1 + 16.7 ms |
 
-The staging crossover was measured separately. With random routes, picking from staged
-rows instead of copying per route changed one layer's staging plus expert products from
-11.63 to 11.44 ms at 1,024 tokens but from 29.41 to 30.46 ms at 4,096. This is why the
-larger chunks gather packed FP16 rows before the product.
+In a separate random-routing test, reading staged rows instead of copying per route
+cut one layer's staging and products from 11.63 to 11.44 ms at 1,024 tokens. It slowed
+them from 16.39 to 16.51 ms at 2,048 and from 29.41 to 30.46 ms at 4,096. At 4,096,
+copying from packed FP16 instead of FP32 cut staging alone from 1.73 to 1.33 ms.
 
 ## Tradeoffs and pitfalls
 
-- **Format-specific.** The kernel assumes symmetric INT4 group-128 with BF16 scales and no
-  zero point. An asymmetric or differently grouped checkpoint needs a different decoder.
-- **Order work for reuse.** In a separate [2,048-token replay](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-expert-load-ahead-Xexz6EGcXFmo.md),
+- An asymmetric checkpoint needs a decoder that accounts for its zero points.
+- In a separate [2,048-token replay](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-expert-load-ahead-Xexz6EGcXFmo.md),
   loading weights ahead barely changed down (6.81 to 6.80 ms). Scheduling row groups
   of an expert on the same output columns together instead took 5.51 ms.
 
@@ -148,7 +130,7 @@ larger chunks gather packed FP16 rows before the product.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-expert-load-ahead-Xexz6EGcXFmo.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/int4_g128_expert.hip>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-HY4.1-FLASH.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-expert-rows-m3iR7WN7XE1v.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-expert-panel-HEmz0v.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-expert-load-ahead-Xexz6EGcXFmo.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/int4_g128_expert.hip>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-HY4.1-FLASH.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-expert-rows-m3iR7WN7XE1v.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-expert-panel-HEmz0v.md>)
 
 ## Related techniques
 

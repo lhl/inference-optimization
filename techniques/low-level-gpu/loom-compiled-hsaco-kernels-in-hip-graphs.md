@@ -6,14 +6,11 @@ secondary_categories:
   - hardware-os
   - launch-fusion
   - gemm-gemv
-summary: Compile HRX Loom kernels to an AMD GPU code object for the exact target, load the HSACO
-  with the HIP module API, wrap its argument layout and launch geometry in a raw-pointer registry
-  variant, and prepare it before capture so Loom kernels run beside native HIP kernels in the same
-  stream, HIP graph and PM4 tape; hipEngine's Qwen4 production profile uses Loom dense Q8, routed
-  experts, chunked GDN, small-row verify and DFlash2 draft kernels with native fallbacks. The
-  compiler installs with hipEngine on x86-64 Linux/Python 3.12+; the W7900 release measured
-  Qwen4 2,859 -> 4,147 tok/s prefill and 97.1 -> 103.0 decode, and gfx1151 Qwen4 gained 5.2% at
-  4,096 tokens and 2.1% with MTP.
+summary: >-
+  Compile Loom kernels for the target GPU and load them through the HIP module API
+  before graph capture. They can then run alongside native kernels on the same stream.
+  In a paired Qwen4 test on gfx1151, Loom raised 4,096-token prefill by 5.2% and
+  MTP decode by 2.1%.
 hardware:
   - AMD Radeon Pro W7900 (gfx1100, 48 GB)
   - Radeon 8060S (gfx1151, Strix Halo RDNA3.5 APU)
@@ -52,7 +49,11 @@ projects:
   - project: hipengine
     status: default
     date: 2026-12-28
-    result: "Loom compiler installed by default on x86-64 Linux/Python 3.12+. W7900 v0.13.0 release with Loom: Qwen4 2,859 -> 4,147 tok/s prefill, 97.1 -> 103.0 decode, MTP 122.1 -> 143.4; Qwen3.6 1,140 -> 2,107; Qwen3.8 546 -> 795; NemoChonk Nano 1,241 / 97.2 / MTP 135.7 tok/s. The v0.10.0 baseline ran without Loom, so those release changes include it. gfx1151 Qwen4 back-to-back with and without Loom: 512 tokens 2,093.4 -> 2,150.3 (+2.7%), 1,024 2,381.9 -> 2,531.2 (+6.3%), 4,096 2,857.9 -> 3,007.4 (+5.2%), decode 57.6 -> 57.6 (+0.1%), MTP 71.0 -> 72.5 (+2.1%). Quality gate passes at +0.0013 +/- 0.0039 nats/token over 52 texts and -0.0001 +/- 0.0037 on 48 long prompts (candidate minus strict). Missing or failed Loom still runs the native path; strict stays native."
+    result: >-
+      hipEngine v0.13.0 installs the Loom compiler by default on x86-64 Linux with
+      Python 3.12+. On gfx1151, Qwen4 prefill rose from 2,857.9 to 3,007.4 tok/s at
+      4,096 tokens with Loom. The W7900 release comparison includes other changes:
+      Qwen4 prefill rose from 2,859.3 to 4,147.4 tok/s between v0.10.0 and v0.13.0.
 lineage:
   origin: shisa-ai/hipEngine integrates HRX Loom compiled kernels as an optional kernel
     implementation alongside native HIP, using the HIP module loader and graph capture rather than
@@ -64,14 +65,15 @@ lineage:
   confidence: high
   source_urls:
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/LOOM.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/loom.py
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/core/loom.py
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/quant/loom_q8.py
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/quant/loom_experts.py
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/linear_attn/loom_gdn.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/LOOM.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/loom.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/core/loom.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1100/quant/loom_q8.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1100/quant/loom_experts.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1100/linear_attn/loom_gdn.py
     - https://github.com/shisa-ai/hipEngine/commit/46a3aa57ec
-    - https://github.com/shisa-ai/hipEngine/blob/v0.13.0/README.md
+    - https://github.com/shisa-ai/hipEngine/blob/59a09bf8d1f8b121203b0ef7f4a709e50b864dea/README.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/benchmarks/results/2026-12-27-gfx1100-v0.13.0/README.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-28-gfx1151-release/README.md
 ---
 
@@ -138,10 +140,33 @@ stage.
 
 ## Results
 
-The [v0.13.0 release](https://github.com/shisa-ai/hipEngine/blob/v0.13.0/README.md) compares complete
-systems. For the contribution of Loom alone, use the [gfx1151 paired comparison](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-28-gfx1151-release/README.md).
-Most prompts in the 52-text gate were too short to exercise Loom. The separate 48-prompt
-long-history run exercises the kernels and measures loss against strict.
+### Qwen4 with and without Loom
+
+The [gfx1151 comparison](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-28-gfx1151-release/README.md)
+ran both configurations back to back at the same revision.
+
+| Workload | Native (tok/s) | With Loom (tok/s) | Reported change |
+|---|---:|---:|---:|
+| Prefill, 512 tokens | 2,093.4 | 2,150.3 | +2.7% |
+| Prefill, 1,024 tokens | 2,381.9 | 2,531.2 | +6.3% |
+| Prefill, 4,096 tokens | 2,857.9 | 3,007.4 | +5.2% |
+| Plain decode | 57.6 | 57.6 | +0.1% |
+| MTP decode | 71.0 | 72.5 | +2.1% |
+
+Most of the 52 quality prompts were too short to use Loom. Against `strict`, ΔNLL
+was +0.0013 ± 0.0039 nats/token on that set and −0.0001 ± 0.0037 on 48 longer
+prompts that exercised the kernels.
+
+### W7900 release comparison
+
+The [v0.13.0 release](https://github.com/shisa-ai/hipEngine/blob/59a09bf8d1f8b121203b0ef7f4a709e50b864dea/README.md)
+included Loom and other changes. The [W7900 measurements](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/benchmarks/results/2026-12-27-gfx1100-v0.13.0/README.md)
+used separate runs with 512 inputs and 128 decode steps. Against v0.10.0 without
+Loom, Qwen4 plain decode rose from 97.1 to 103.0 tok/s and MTP from 122.1 to 143.4.
+Prefill rose from 1,140.3 to 2,107.0 tok/s on Qwen3.6 and 545.5 to 794.8 on Qwen3.8.
+NemoChonk Nano reached 1,241.3 tok/s prefill, 97.2 plain decode and 135.7 with MTP.
+
+### Individual kernel tests
 
 | Measurement | Result |
 |---|---|
@@ -161,8 +186,6 @@ for the chunked GDN path.
 
 ## Tradeoffs and pitfalls
 
-- **A faster kernel is not a faster model.** Profile the stage share first; the vocabulary head
-  alone was a feasibility check, not a headline win.
 - **Target-specific binaries.** Compile per `gfx1100`/`gfx1151`; never reuse a gfx1100 HSACO on
   gfx1151. Match the code object's argument layout and launch geometry explicitly.
 - **Lifetimes and capture.** Prepare before capture, keep modules/buffers alive through replay,
@@ -176,18 +199,14 @@ for the chunked GDN path.
   output token. Run operator and model-quality gates before promotion.
 - **External code is trusted code.** Never load untrusted model-supplied code; check source
   licenses and notices separately from the compiler.
-- **Keep native fallback and strict separate.** Missing or failed Loom compilation runs the native
-  path; `strict` stays native. Verify which variant actually launched rather than assuming a Loom
-  module is active.
-- **State whether Loom was installed in release comparisons.** The W7900 v0.10.0 baseline ran
-  without Loom, so the v0.13.0 Qwen4 improvement includes Loom rather than being a native-only
-  change.
+- **Check which kernel ran.** If Loom is missing or compilation fails, the runtime
+  uses native kernels. The `strict` profile always uses native kernels.
 
 <!-- BEGIN GENERATED REFERENCES -->
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/LOOM.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/loom.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/core/loom.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/quant/loom_q8.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/quant/loom_experts.py>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/linear_attn/loom_gdn.py>), [Citation 8](<https://github.com/shisa-ai/hipEngine/commit/46a3aa57ec>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/v0.13.0/README.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-28-gfx1151-release/README.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/LOOM.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/loom.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/core/loom.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1100/quant/loom_q8.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1100/quant/loom_experts.py>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1100/linear_attn/loom_gdn.py>), [Citation 8](<https://github.com/shisa-ai/hipEngine/commit/46a3aa57ec>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/59a09bf8d1f8b121203b0ef7f4a709e50b864dea/README.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/benchmarks/results/2026-12-27-gfx1100-v0.13.0/README.md>), [Citation 11](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-28-gfx1151-release/README.md>)
 
 ## Related techniques
 

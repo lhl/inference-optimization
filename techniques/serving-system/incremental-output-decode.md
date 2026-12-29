@@ -6,11 +6,9 @@ secondary_categories:
   - speculative
   - methodology
 summary: >-
-  Keep the detokenized answer state and decode only newly committed tokens as a stream
-  advances, instead of re-running the tokenizer decoder over the entire answer for every
-  emitted token. On gfx1100 Qwen4, plain decode fell 16.067 -> 14.048 ms/token and the last
-  quarter 16.619 -> 13.195 ms; NemoChonk fell 9.281 -> 8.798 ms/token and GPU idle between
-  cycles dropped from 379/1,918 to 246/393 us with sampler planning also moved out of the loop.
+  Keep a UTF-8 decoder per request and feed it only newly committed tokens. This
+  avoids rescanning the answer on every update. On a W7900, Qwen4 took 14.048
+  instead of 16.067 ms/token over one 3,000-token response.
 hardware:
   - Radeon Pro W7900 (gfx1100, 48 GB)
 hardware_features:
@@ -50,16 +48,15 @@ projects:
       between cycles for the first/last sixth 379/1,918 -> 246/393 us.
 lineage:
   origin: >-
-    hipEngine measured incremental detokenization in Generation-2 serving. The change keeps
-    detokenization state across emitted tokens instead of re-decoding the full answer on
-    every stream update.
+    hipEngine compared incremental and whole-answer detokenization in the Qwen4
+    and NemoChonk serving loops.
   credit:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/server/api.py
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/chat/qwen4_exp.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/tokenization/nemochonk.py
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-qwen4-incremental-decode-NjMGUlcai3Gj.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-incremental-decode-zcpjGO4fVPdP.md
     - https://github.com/shisa-ai/hipEngine/commit/96226e6bd4
@@ -68,20 +65,19 @@ lineage:
 
 ## What it does
 
-A streaming server emits tokens one at a time. A straightforward implementation stores the
-full token list and calls the tokenizer's decoder on the entire answer whenever a new token
-commits. The cost of each call grows with answer length and adds to the gap between model
-steps.
-
-This technique keeps the detokenized answer state and decodes only the newly committed
-tokens as the stream advances. The text matches whole-answer decoding.
+A server that detokenizes the whole answer after every token visits `n(n+1)/2`
+token positions for an `n`-token reply. An incremental decoder visits each position
+once. It carries incomplete characters across updates so the final text matches a
+single decode of all committed tokens.
 
 ## How it works
 
-- **Keep bytes, not just text.** Convert each committed token to bytes and pass them
-  through a persistent UTF-8 decoder. A token may contribute no complete character yet.
-  At special tokens and end of output, handle incomplete sequences exactly as the full
-  decoder does. Decoding each token independently can insert replacement characters.
+- **Carry incomplete characters forward.** Feed token bytes to a persistent UTF-8
+  decoder. A token can end partway through a character. Decoding it independently
+  can insert a replacement character before the remaining bytes arrive.
+- **Flush at tokenizer boundaries.** [Qwen4](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/chat/qwen4_exp.py)
+  flushes and restarts the decoder around output delimiters. [NemoChonk](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/tokenization/nemochonk.py)
+  flushes pending bytes before emitting a special token and at the end of the answer.
 - **Committed-token boundary.** Speculative verification can commit several tokens at once;
   feed the accepted token IDs in order and leave rejected drafts out of decoder state.
 - **Check against whole-answer decoding.** Compare concatenated pieces after flushing
@@ -92,14 +88,10 @@ tokens as the stream advances. The text matches whole-answer decoding.
 
 ## Why it fits the hardware and the model
 
-On a W7900 running Qwen4, decode is fast enough that host overhead is visible as GPU idle
-time between cycles. Re-decoding every prefix of an n-token answer visits a total of
-`n(n+1)/2` token positions. Processing each token once removes that quadratic work. On
-NemoChonk Nano the idle gap between cycles fell from 379 us early and 1,918 us late to 246
-and 393 us.
-
-On the Qwen4 synthetic test, decoding the full answer once took 2.7 ms at 4,000 tokens and
-10.7 ms at 16,000. A benchmark that stops after a few dozen tokens can miss this cost.
+When the host prepares text before launching the next GPU step, the GPU waits for
+the tokenizer. In a synthetic Qwen4 test, decoding the whole answer once took 2.7 ms
+at 4,000 tokens and 10.7 ms at 16,000. On Nano the same operation took 29 µs at 128
+tokens and 2,423 µs at 16,000. Short answers hide most of the cost.
 
 ## Results
 
@@ -116,21 +108,21 @@ also moved sampler planning out of the loop. Its timing includes both changes.
 | Qwen4 MTP Q8 decode | 14.167 ms/token | 13.288 ms/token |
 | Qwen4 MTP Q8, last quarter | 15.021 ms/token | 13.085 ms/token |
 | NemoChonk Nano decode | 9.281 ms/token | 8.798 ms/token |
-| NemoChonk GPU idle, first/last sixth | 379 / 1,918 us | 246 / 393 us |
+| Nano median GPU idle between cycles, first sixth | 379 µs | 246 µs |
+| Nano median GPU idle between cycles, last sixth | 1,918 µs | 393 µs |
 
 Token IDs and text matched exactly in both comparisons.
 
 ## Tradeoffs and pitfalls
 
-- **State must match the tokenizer's decoder.** A decoder that rewrites earlier text, such
-  as byte-fallback cleanup across a token boundary, needs its own state handling.
-- **Short answers gain little.** The old cost grew with answer length.
+A UTF-8 decoder alone cannot handle a tokenizer that revises earlier text. Buffer
+any suffix that its cleanup rules can still change before emitting the next piece.
 
 <!-- BEGIN GENERATED REFERENCES -->
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/server/api.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-qwen4-incremental-decode-NjMGUlcai3Gj.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-incremental-decode-zcpjGO4fVPdP.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/96226e6bd4>), [Citation 7](<https://github.com/shisa-ai/hipEngine/commit/52a7d569fb>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/chat/qwen4_exp.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/tokenization/nemochonk.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-qwen4-incremental-decode-NjMGUlcai3Gj.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-incremental-decode-zcpjGO4fVPdP.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/96226e6bd4>), [Citation 7](<https://github.com/shisa-ai/hipEngine/commit/52a7d569fb>)
 
 ## Related techniques
 

@@ -7,11 +7,10 @@ secondary_categories:
   - moe
   - prefill-batching
 summary: >-
-  Decode balanced-ternary group-128 GGUF weights with per-lane group ownership, unsigned
-  dot products and a sum correction, sharing a wave across 4 or 8 output rows for expert formats.
-  Prefill runs int8 matrix-unit tiles from the same format and switches to BF16 panel
-  expansion from 1,024 rows. On gfx1151 expert decode reached 182-205 GB/s and dense prefill
-  35.6 TFLOP/s in an ablation harness with zero scratch.
+  Give each lane 128 ternary weights and correct the unsigned codes with one
+  activation sum. Sharing a wave across output rows helped expert decode but slowed
+  single-request dense decode. For large dense prompts on gfx1151, expanding weights
+  to BF16 per launch beat direct int8 products.
 hardware:
   - Radeon 8060S (gfx1151, Strix Halo RDNA3.5 APU)
 hardware_features:
@@ -44,13 +43,11 @@ projects:
     status: default
     date: 2026-12-24
     result: >-
-      gfx1151 NemoChonk Flash 422B shapes, random weights, ternary decode: a lane owns one
-      128-weight group and a wave shares 4 or 8 rows for expert formats. T3_2 expert up
-      131 -> 205 GB/s and down 186 -> 204 GB/s; U9_2 expert up 155 -> 182 GB/s; U27_1 dense
-      keeps one row per wave because 4/8-row sharing was slower (228 -> 224, 211 -> 184-202
-      GB/s). Dense decode step with 2/4/6/8 requests fell 97.3/119.3/144.3/167.4 ->
-      74.1/95.5/123.5/162.6 ms by unpacking each weight once for the row batch; four output
-      rows per wave for 7-8 requests took the 8-request step from 162.6 to 149.9 ms.
+      gfx1151 NemoChonk Flash 422B shapes, random weights: sharing a wave across 4 or
+      8 rows raised T3_2 expert up bandwidth from 131 to 205 GB/s and down from 186 to
+      204. U9_2 up rose from 155 to 182 GB/s. Single-request dense U27_1 kept one row
+      per wave. With checkpoint weights and eight requests, reusing weights across
+      requests and computing four output rows per wave cut step time from 167.4 to 149.9 ms.
   - project: hipengine
     status: default
     date: 2026-12-24
@@ -59,12 +56,9 @@ projects:
       chunks in registers; 4,096 rows dense 31 -> 33 TFLOP/s, expert up 17.5 -> 19.3, expert
       down 22.9 -> 27.1 TFLOP/s; 256 tokens expert up 2.6 -> 5.5 TFLOP/s. Constant loop indices
       when storing results kept float accumulators in registers: U27_1 30720x5632 at 4,096
-      rows 17.0 -> 35.6 TFLOP/s in the ablation harness and scratch 272 -> 0 bytes. Unpacking to BF16 panels and
-      running the BF16 panel product wins from 1,024 rows: 512 rows int8 5.2 ms vs BF16
-      5.8 ms, 1,024 rows 10.4 vs 9.3 ms, 4,096 rows 41.4 vs 30.8 ms. Expert tile128 raised
-      up 17.5 -> 27.6 and down 24.0 -> 32.7 TFLOP/s under the same background load, and took
-      two expert blocks 177 -> 143 ms without load; tile256 was 5% slower and per-tile-size
-      split kernels 3% slower on real routes.
+      rows 17.0 -> 35.6 TFLOP/s in the ablation harness and scratch 272 -> 0 bytes.
+      Separate tests favored BF16 expansion for dense products from 1,024 rows and
+      sorted tiles of up to 128 rows for routed experts.
 lineage:
   origin: >-
     hipEngine tuned NemoChonk Flash ternary GGUF products for gfx1151. The
@@ -76,9 +70,10 @@ lineage:
   confidence: high
   source_urls:
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/ternary_g128.hip
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK-FLASH.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/ternary_g128.hip
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/quant/gguf_ternary.py
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK-FLASH.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-decode-rows-per-wave-cGZV8G2i7FXw.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-panel-scratch-9Q8W88e8EXgh.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-bf16-expand-PEsaIrPXrkI9.md
@@ -99,23 +94,22 @@ one, two or three trits per weight. That gives 3, 9 or 27 levels, respectively. 
 compute layout lets the engine use different precisions for experts and dense projections
 without keeping an expanded model resident.
 
-This technique runs the packed format directly. Decode gives each lane one 128-weight group,
-uses unsigned integer dot products plus an activation sum correction, and shares a wave
-across 4 or 8 output weight rows for one activation in the grouped expert kernel. Prefill reads each group once, splits it into
-32-value chunks in registers, and runs int8 matrix-unit tiles; above a row threshold it
-expands to BF16 panels for a wider matrix-unit product. The Q6_K output head also has a
-T16 copy, described in [t16-output-tile-gguf-replacement-layout](<./t16-output-tile-gguf-replacement-layout.md>).
+Decode assigns a 128-weight group to each lane. Prefill reuses that format for int8
+matrix products or expands one dense matrix at a time to BF16. The output head uses
+a separate [Q6_K tile layout](<./t16-output-tile-gguf-replacement-layout.md>).
 
 ## How it works
 
-- **Separate weight and activation scales.** In the [format definitions](https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/ternary_g128.hip),
+- **Separate weight and activation scales.** In the [format definitions](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/quant/gguf_ternary.py),
   `T3_2` and `U9_2` store a grid index per 128 weights; `U27_1` stores an FP16 scale.
   Rotate the input with the corresponding signed Hadamard transform, quantize to int8
   with an FP32 scale per 128 activations and save an integer sum per 32.
-- **Correct the offset once.** The unpacker returns nonnegative codes with offsets
+- **Correct the offset once.** The [unpacker](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/ternary_g128.hip)
+  returns nonnegative codes with offsets
   `z = 1, 4, 13` respectively. Compute `dot(code, x) - z * sum(x)` before rescaling. Expert
-  formats `T3_2` and `U9_2` share one wave across 4 or 8 output rows; dense `U27_1` keeps
-  one row per wave because row sharing lost more than it saved.
+  formats `T3_2` and `U9_2` share one wave across 4 or 8 output rows. For single-request
+  dense `U27_1`, sharing reduced bandwidth from 228 to 224 GB/s in one test and from
+  211 to 184–202 GB/s in another.
 - **Multi-request dense decode.** For 2-8 active requests, dense projections unpack each
   weight once for the whole row batch instead of sending each row through the 128-row prompt
   kernel. Four output rows per wave help at 7-8 requests; one row per wave remains best below
@@ -123,18 +117,11 @@ T16 copy, described in [t16-output-tile-gguf-replacement-layout](<./t16-output-t
   amortizes each activation load.
 - **Matrix-unit prefill.** The prompt kernel reads each group once, splits it into 32-value
   chunks in registers, and accumulates int8 products in int32 before scaling each
-  group's sum into the FP32 accumulator. Constant loop
-  indices when storing results keep the float accumulators in registers: the dense
-  30,720 x 5,632 case reaches 35.6 TFLOP/s with zero scratch instead of 17.0 TFLOP/s with
-  272 bytes of scratch, both in the ablation harness.
-- **BF16 panel threshold.** Below 1,024 rows the int8 path is faster; from 1,024 rows,
-  unpacking the matrix to BF16 panels and running the BF16 panel product wins (4,096 rows:
-  30.8 ms vs 41.4 ms). The expansion is per launch and does not replace the packed weights.
+  group's sum into the FP32 accumulator. Constant indices on output stores keep the
+  accumulators in registers.
 - **Routed expert tiles.** Routed prefill groups token-expert pairs into sorted tiles of up
-  to 128 rows; tiles of up to 64 or 32 rows cover 256 or 512 output columns per group. This
-  raised expert up 17.5 -> 27.6 and down 24.0 -> 32.7 TFLOP/s, both under the same background
-  load. Without load, two expert blocks fell from 177 to 143 ms. A 256-row tile and one kernel
-  per tile size were slower on real routes.
+  to 128 rows. For tiles of up to 64 or 32 rows, each group covers 256 or 512 output
+  columns respectively.
 
 ## Why it fits the hardware and the model
 
@@ -145,15 +132,11 @@ lanes busy when one row has too few groups to fill a wave. This differs from mul
 decode, which reuses weights across activations. The kernel credits TernaryNet/llama.cpp
 (`ce0c72e`) for the trit unpacking.
 
-The group is large enough to keep scale overhead small while remaining aligned with the
-32-value chunks the matrix units consume. The `T3_2`/`U9_2` expert formats and `U27_1`
-dense format differ enough that row-sharing and tile choices are selected per format.
-
 ## Results
 
-Measured on a Radeon 8060S (`gfx1151`) with NemoChonk Flash 422B shapes or the
-TernaryNet GGUF, as noted. The decode bandwidth and
-prefill kernel rows used random weights.
+On a Radeon 8060S (`gfx1151`), the bandwidth and prefill kernel tests used random
+weights with NemoChonk Flash 422B shapes. The multi-request decode steps used the
+TernaryNet GGUF checkpoint and 300-token prompts.
 
 | Measurement | Before | After |
 |---|---:|---:|
@@ -164,22 +147,28 @@ prefill kernel rows used random weights.
 | Dense U27_1 30,720 x 5,632 prefill at 4,096 rows (ablation harness) | 17.0 TFLOP/s, 272 B scratch | 35.6 TFLOP/s, 0 B scratch |
 | T3_2 expert up / down prefill, 4,096 tokens (tile128, same background load) | 17.5 / 24.0 TFLOP/s | 27.6 / 32.7 TFLOP/s |
 | Two expert blocks (tile128, no load) | 177 ms | 143 ms |
-| 4,096-row U27_1 int8 vs BF16 panel | 41.4 ms int8 | 30.8 ms BF16 |
 
-The [real GGUF model card](https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK-FLASH.md)
+For the [30,720 × 5,632 dense U27_1 product](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-bf16-expand-PEsaIrPXrkI9.md),
+hipEngine switched to BF16 panels at 1,024 rows. These times include unpacking the
+weights on each launch.
+
+| Rows | Direct int8 | BF16 expansion and product |
+|---:|---:|---:|
+| 512 | 5.2 ms | 5.8 ms |
+| 1,024 | 10.4 ms | 9.3 ms |
+| 4,096 | 41.4 ms | 30.8 ms |
+
+The [GGUF model card](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK-FLASH.md)
 reports 439.7 / 522.8 / 627.6 tok/s prefill at 512 / 1,024 / 4,096 tokens and 16.1 tok/s
 decode after 512 tokens at `f38178a37`. Its 15.4 tok/s decode after 4,096 tokens came
 from a different revision (`a40b4ce4c`). These are end-to-end measurements.
 
 ## Tradeoffs and pitfalls
 
-- **Row sharing is format-specific.** 4/8-row wave sharing helps `T3_2` and `U9_2` experts
-  but slowed single-request dense `U27_1`. Tune multi-request dense decode separately.
-- **The BF16 panel threshold is row-dependent.** Below 1,024 rows the int8 path wins; above
-  it, expanding to BF16 panels is faster.
-- **Tiles above 128 rows did not pay.** A 256-row tile was about 5% slower on real routes,
-  and splitting one kernel per tile size was about 3% slower because most real routes fall in
-  97-128-row tiles.
+- **Uniform tiles hid a regression.** Specializing by tile size raised up-projection
+  throughput from 21.6 to 32.2 TFLOP/s on uniform 80-row tiles but ran 3% slower on
+  checkpoint routes, where 69% of routes fell in 97–128-row tiles. A separate 256-row
+  tile test ran about 5% slower.
 - **Grouping repeated experts was slower.** At eight requests, 24% of expert uses repeated.
   Computing up to eight uses per job took 76.8 ms per step versus 66.6 ms for separate jobs,
   despite bit-identical results.
@@ -190,7 +179,7 @@ from a different revision (`a40b4ce4c`). These are end-to-end measurements.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/ternary_g128.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK-FLASH.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-decode-rows-per-wave-cGZV8G2i7FXw.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-panel-scratch-9Q8W88e8EXgh.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-bf16-expand-PEsaIrPXrkI9.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-expert-tile128-IPpyCGlrj0ne.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-dense-rows-per-wave-yXBY0wynD2BU.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/commit/64f8221443>), [Citation 11](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-group-loads-lptHKl0w0ZC0.md>), [Citation 12](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-dense-rows-JUXxxEDI1eAR.md>), [Citation 13](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-shared-experts-gBz39c4t6aGc.md>), [Citation 14](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-expert-tile256-K0rNeA99YWkw.md>), [Citation 15](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-expert-split-kernels-2hHxhpbW0lr4.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/ternary_g128.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/quant/gguf_ternary.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK-FLASH.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-decode-rows-per-wave-cGZV8G2i7FXw.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-panel-scratch-9Q8W88e8EXgh.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-bf16-expand-PEsaIrPXrkI9.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-expert-tile128-IPpyCGlrj0ne.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-dense-rows-per-wave-yXBY0wynD2BU.md>), [Citation 11](<https://github.com/shisa-ai/hipEngine/commit/64f8221443>), [Citation 12](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-group-loads-lptHKl0w0ZC0.md>), [Citation 13](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-dense-rows-JUXxxEDI1eAR.md>), [Citation 14](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-shared-experts-gBz39c4t6aGc.md>), [Citation 15](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-expert-tile256-K0rNeA99YWkw.md>), [Citation 16](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-expert-split-kernels-2hHxhpbW0lr4.md>)
 
 ## Related techniques
 

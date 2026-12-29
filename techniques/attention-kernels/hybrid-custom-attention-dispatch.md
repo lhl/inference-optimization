@@ -49,13 +49,19 @@ projects:
       regressions and delivered +6.8% at 512/128 and +253.9% at 4096/128"
   - project: hipengine
     status: default
-    date: 2026-12-27
+    date: 2026-12-23
     result: >-
-      gfx1151 Qwen3.8-27B Q4_K_M resumed prefill: pick AOTriton by attended context
-      (start + rows >= 512) instead of chunk rows. Best of 2-3 with LM head, 5,500 held; 8 rows 647 -> 271 ms, 64 rows 2,693 -> 307, 256 rows 9,802 -> 512; final-token
-      KL 1e-9 to 4.5e-4, top-1 30/30. A single short BF16 request below 512 uses slot-local WMMA
-      flash (Qwen3.6-35B-A3B UD-Q4_K_M, server prefill, interleaved, median of 10): 50 tokens
-      126.8 -> 123.6 ms, 250 269.4 -> 247.5, 490 478.3 -> 386.8.
+      gfx1151 Qwen3.8-27B Q4_K_M resumed prefill after 5,500 cached tokens: switching
+      from native HIP to AOTriton cut time including the output head from 647 to 271 ms
+      for 8 new rows, 2,693 to 307 for 64 and 9,802 to 512 for 256 (best of 2–3).
+      Final-token top-1 matched in 30/30 comparisons; KL ranged from 1e-9 to 4.5e-4.
+  - project: hipengine
+    status: default
+    date: 2026-12-22
+    result: >-
+      gfx1151 Qwen3.6-35B-A3B UD-Q4_K_M, single BF16 request: WMMA flash attention
+      cut server prefill from 126.8 to 123.6 ms at 50 tokens, 269.4 to 247.5 at 250
+      and 478.3 to 386.8 at 490 (interleaved, median of 10).
 lineage:
   origin: PostTrainLLM's Open Kernel Challenge attention submission (public repo posttrainllm), which
     documents the narrow-dispatch rule; the same pattern appears in ScrashOff's OKC
@@ -72,7 +78,7 @@ lineage:
     - https://github.com/ScrashOff/okc-muse-kernels
     - https://github.com/syv-ai/HyperQwen
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/PREFILL.md
+    - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/PREFILL.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-prefill-short-chunk-attention-Oie49o0unDoO.md
     - https://github.com/shisa-ai/hipEngine/commit/2d6409314
 ---
@@ -103,11 +109,12 @@ The same idea in other places:
   under 0.97x of FA3's time; full V16 stayed on FA3 (237 vs 205 us).
 - HyperQwen's `PREFILL_ATTN=int8` branch fires only for single-request prefill chunks on the exact serving geometry
   (head_dim 256, the 16 full-attention layers) and falls through to FA2 otherwise.
-- hipEngine's full-attention prefill registers both a native HIP kernel and a vendored AOTriton
-  compact-varlen kernel, and dispatches on prompt length: native below 512 tokens, AOTriton from
-  a measured 512-token threshold upward. AOTriton's forward API lacks the model's sigmoid output
-  gate, so the AOTriton path runs a small gate post-pass; a stable-ABI wrapper keeps the call
-  torch-free and the native kernel stays registered as the short-prompt variant and fallback.
+- hipEngine dispatches eligible full-attention prefill to AOTriton once the attended
+  context (`start + rows`) reaches 512 tokens. A stable-ABI wrapper avoids a PyTorch
+  dependency. A separate pass applies the sigmoid output gate missing from AOTriton.
+  On gfx1151, [one short BF16 request](https://github.com/shisa-ai/hipEngine/commit/2d6409314)
+  can use WMMA flash attention if the kernel supports the head geometry and buffers.
+  Packed requests, INT8 KV and strict execution retain the native short-prompt path.
 
 ## Why it fits the hardware and the model
 
@@ -119,10 +126,10 @@ baseline.
 
 ## Results
 
-A resumed prompt can have few new queries but thousands of keys. On gfx1151, 32 new
-rows after 5,500 cached tokens took 1,404 ms with the native path and 198 ms with
-AOTriton, including the output head. Final-token top-1 matched in 30/30 comparisons;
-KL ranged from 1e-9 to 4.5e-4. Tune on both query count and attended length.
+On gfx1151, [resuming Qwen3.8](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-prefill-short-chunk-attention-Oie49o0unDoO.md)
+with 32 new rows after 5,500 cached tokens took 1,404 ms with native HIP and 198 ms
+with AOTriton (best of two or three runs, including the output head). Dispatching
+on the 32 new rows alone would have selected the slower kernel.
 
 | Configuration (PostTrainLLM, H200 attention board) | Score |
 |---|---|
@@ -171,7 +178,7 @@ team noted that its own weak shapes were the same long-context verify class.
 - [PostTrainLLM/posttrainllm](<https://github.com/PostTrainLLM/posttrainllm>)
 - [ScrashOff/okc-muse-kernels](<https://github.com/ScrashOff/okc-muse-kernels>)
 - [syv-ai/HyperQwen](<https://github.com/syv-ai/HyperQwen>)
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/PREFILL.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-prefill-short-chunk-attention-Oie49o0unDoO.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/commit/2d6409314>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/PREFILL.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-prefill-short-chunk-attention-Oie49o0unDoO.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/commit/2d6409314>)
 
 ## Related techniques
 
