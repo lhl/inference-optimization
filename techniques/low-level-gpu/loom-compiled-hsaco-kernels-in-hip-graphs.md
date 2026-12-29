@@ -166,6 +166,13 @@ Loom, Qwen4 plain decode rose from 97.1 to 103.0 tok/s and MTP from 122.1 to 143
 Prefill rose from 1,140.3 to 2,107.0 tok/s on Qwen3.6 and 545.5 to 794.8 on Qwen3.8.
 NemoChonk Nano reached 1,241.3 tok/s prefill, 97.2 plain decode and 135.7 with MTP.
 
+The same report gives Qwen4 rates for v0.13.0 without Loom:
+
+| Qwen4 UD-Q4_K_XL on W7900 | Without Loom (tok/s) | With Loom (tok/s) |
+|---|---:|---:|
+| Prefill, 512 tokens | 3,024 | 4,147.4 |
+| MTP decode | 123 | 143.4 |
+
 ### Individual kernel tests
 
 | Measurement | Result |

@@ -116,8 +116,9 @@ The serving tests compared autoregressive and MTP token IDs at each batch width.
   the controller extended three drafts by two when chain probability reached 0.6.
   Throughput rose from 27.92 to 29.18 tok/s on ten prompts and 27.42 to 28.19 on
   eight held-out prompts. English prose lost 4%. On NemoChonk Flash, fixed depth
-  three beat adaptive depth (11.72 vs 10.99 tok/s on four prompts). Nano with spilled
-  banks ran fastest at fixed depth one.
+  three beat adaptive depth on four prompts (11.72 vs 10.99 tok/s). On two others,
+  adaptive depth won one (12.83 vs 12.33) and lost one (12.29 vs 12.45). Nano with
+  spilled banks ran fastest at fixed depth one.
 - **Verifier capacity.** [Bounding verification by session capacity](https://github.com/shisa-ai/hipEngine/commit/1421c54c23)
   removed a 65,544-position cutoff on gfx1151. Dense Qwen3.8 took 55.4 → 35.4 s at
   65,400+320 tokens and 25.4 → 12.8 s at 66,000+128 (one run each). Explicit MoE MTP at

@@ -8,7 +8,7 @@ secondary_categories:
 summary: >-
   On gfx1100, lowering ROCr's scratch threshold from 140 to 16 MiB frees 124 MiB per
   process per GPU. Going down to 8 MiB forced wide Qwen4 prefill kernels to allocate
-  scratch on every launch, slowing 512-token prefill by 11% on the W7900.
+  scratch on every launch, slowing 512-token prefill by 10% on the W7900.
 hardware:
   - Radeon Pro W7900 (gfx1100)
   - RX 7900 XTX (gfx1100)

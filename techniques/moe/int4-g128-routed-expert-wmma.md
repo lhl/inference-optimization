@@ -106,6 +106,8 @@ On a Radeon 8060S (`gfx1151`), the [panel comparison](https://github.com/shisa-a
 replayed packed inputs with uniform routing and took the median of seven runs. Keeping
 both operands in cache yielded 18.6 + 8.9 ms, close to the shipped kernel. The no-weight-load
 probe spilled 96 registers in gate/up, so it did not cleanly isolate load cost.
+hipEngine rejected shared panels because loads do not limit this kernel: sharing the
+unpacked weights cannot repay the added local-memory traffic and barriers.
 
 | Measurement | Result |
 |---|---:|

@@ -35,6 +35,7 @@ related:
   - t16-output-tile-gguf-replacement-layout
   - gfx1151-dense-prefill-wmma-schedules
   - int8-per-token-head-kv-cache
+  - gold-text-nll-and-retrieval-model-quality-gate
 projects:
   - project: hipengine
     status: default
@@ -42,8 +43,10 @@ projects:
     result: >-
       RX 7900 XTX Qwen4-35B-A3B, combined dense and expert changes: 4,096-token
       prefill rose from 265 to 4,775 tok/s on UD-IQ3_XXS and 160 to 4,484 on UD-IQ4_XS.
-      Plain decode rose from 89 to 106 and 60–69 to 92 tok/s respectively. An earlier
-      W7900 UD-IQ3_XXS test measured ΔNLL +0.0003 nats/token and 16/16 retrieval.
+      Plain decode rose from 89 to 106 and 60–69 to 92 tok/s respectively. On the
+      W7900, UD-IQ3_XXS passed the 52-text quality gate at +0.0025 ± 0.0036 nats/token.
+      UD-Q4_K_XL failed the 0.005 limit at +0.0054 ± 0.0040; without FP16 unpacking
+      it scored +0.0014. hipEngine kept the faster path.
   - project: hipengine
     status: default
     date: 2026-12-27
@@ -69,6 +72,9 @@ lineage:
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-iq-verify-six-rows-tolEJpPqPshb.md
     - https://github.com/shisa-ai/hipEngine/commit/9625b94747
     - https://github.com/shisa-ai/hipEngine/commit/5bed89defa
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-dense-unpack-precision-7mCsRcicX1kL.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-27-gfx1100-qwen4-quality-52-texts/README.md
+    - https://github.com/shisa-ai/hipEngine/commit/28799cf2c
     - https://github.com/shisa-ai/hipEngine/blob/59a09bf8d1f8b121203b0ef7f4a709e50b864dea/README.md
     - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/benchmarks/results/2026-12-27-gfx1100-v0.13.0/README.md
 ---
@@ -124,9 +130,24 @@ one-row IQ3_S expert kernels needed to run that checkpoint.
 
 ### Quality and deployment
 
-On the W7900, UD-IQ3_XXS had a mean ΔNLL of +0.0003 nats/token. Both variants
-answered all 16 retrieval questions correctly. This run predates the dense one-row
-and few-row kernels.
+The [52-text gate](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-27-gfx1100-qwen4-quality-52-texts/README.md)
+compares production with `strict` and allows a mean loss increase of 0.005 nats/token.
+On the W7900 with BF16 KV:
+
+| Qwen4 checkpoint | ΔNLL ± 95% margin (nats/token) | Gate |
+|---|---:|---|
+| UD-IQ3_XXS | +0.0025 ± 0.0036 | pass |
+| UD-Q4_K_XL | +0.0054 ± 0.0040 | **fail** |
+| UD-Q4_K_XL, FP16 unpacking off | +0.0014 | pass |
+
+All 16 retrieval answers were correct in every full run. An earlier UD-IQ3_XXS run
+scored +0.0003, before the dense one-row and few-row kernels were added.
+
+In [paired runs](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-dense-unpack-precision-7mCsRcicX1kL.md)
+pooled over both checkpoints, FP16 unpacking scored 0.0018 ± 0.0017 nats/token worse
+than per-row kernels. Unpacking to FP32 and multiplying with split BF16 did not lower
+the loss. hipEngine [kept FP16 unpacking](https://github.com/shisa-ai/hipEngine/commit/28799cf2c)
+because it reads UD-Q4_K_XL prompts of 24 to 128 tokens two to three times as fast.
 
 The [v0.13.0 release](https://github.com/shisa-ai/hipEngine/blob/59a09bf8d1f8b121203b0ef7f4a709e50b864dea/README.md)
 used a different workload on the W7900: 512 input tokens and 128 decode steps.
@@ -153,7 +174,7 @@ The release table does not specify KV precision or drafter for every run.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1100/quant/gguf_iq_window.h>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1100/quant/gguf_iq_expert_decode.hip>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-iq-window-kernels-jVdwiwqzW7S8.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-iq-verify-six-rows-tolEJpPqPshb.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/commit/9625b94747>), [Citation 8](<https://github.com/shisa-ai/hipEngine/commit/5bed89defa>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/59a09bf8d1f8b121203b0ef7f4a709e50b864dea/README.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/benchmarks/results/2026-12-27-gfx1100-v0.13.0/README.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1100/quant/gguf_iq_window.h>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1100/quant/gguf_iq_expert_decode.hip>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-iq-window-kernels-jVdwiwqzW7S8.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-iq-verify-six-rows-tolEJpPqPshb.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/commit/9625b94747>), [Citation 8](<https://github.com/shisa-ai/hipEngine/commit/5bed89defa>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-dense-unpack-precision-7mCsRcicX1kL.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-27-gfx1100-qwen4-quality-52-texts/README.md>), [Citation 11](<https://github.com/shisa-ai/hipEngine/commit/28799cf2c>), [Citation 12](<https://github.com/shisa-ai/hipEngine/blob/59a09bf8d1f8b121203b0ef7f4a709e50b864dea/README.md>), [Citation 13](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/benchmarks/results/2026-12-27-gfx1100-v0.13.0/README.md>)
 
 ## Related techniques
 
@@ -163,5 +184,6 @@ The release table does not specify KV precision or drafter for every run.
 - [T16 output-column tile-major GGUF replacement layout for decode GEMV and WMMA prefill](<./t16-output-tile-gguf-replacement-layout.md>)
 - [gfx1151 dense prefill WMMA schedules: 128/256-row Q5_K/Q6_K tiles and 256x64 NemoChonk tiles](<../gemm-gemv/gfx1151-dense-prefill-wmma-schedules.md>)
 - [INT8 KV cache with one scale per (position, head), chosen over NVFP4 by teacher KL](<../kv-cache/int8-per-token-head-kv-cache.md>)
+- [Gold-text NLL and retrieval model-quality gate calibrated against the gate's own round-off envelope](<../methodology/gold-text-nll-and-retrieval-model-quality-gate.md>)
 
 <!-- END GENERATED REFERENCES -->
