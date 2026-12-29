@@ -124,15 +124,12 @@ across lanes. Sliding, shared and selected-history paths use different key sets.
 
 ## Why it fits the hardware and the model
 
-gfx1151's FP16 WMMA throughput is high enough that prefill attention becomes a mix of matrix
-work and memory movement. Removing the score matrix and streaming queries from local memory
-keeps the matrix units fed without burning bandwidth on intermediate scores. The 192-register
-budget is tight enough that query staging and accumulator placement matter; the chosen
-16-wave x 32-rank layout fits without spilling.
+The kernel never writes scores to device memory, which saves that bandwidth. Holding queries
+in local memory frees registers for the accumulators: 16 waves with 32 output channels each
+fit in 192 registers without spilling.
 
-Hy4's 512-row pieces align with the model's 4-token history groups and its 512-wide latent
-KV. The selected-history path is sparse in groups of 4 tokens, so ranking rows and streaming
-the selected set avoids paying for a dense mask over the full context.
+The selected-history path reads only the 511 selected groups and the current group instead
+of masking the full context.
 
 ## Results
 
@@ -155,9 +152,9 @@ combining the two took 2.69 ms. The whole-prompt results also include other stag
 
 ## Tradeoffs and pitfalls
 
-- **Register pressure is the constraint.** The local-memory query layout and 192-register
-  budget are coupled. Larger query pieces or extra live accumulators spill and lose more than
-  the reduced launch count saves.
+- **Check for register spills.** Local-memory queries with eight waves spilled 185 registers
+  and took 1.99 / 2.57 ms for sliding / shared attention. Limits of 144 and 256 registers
+  were also slower than 192.
 - **All lanes must supply operands.** Loading FP16 WMMA inputs only in the lower 16
   lanes produced NaNs. The instruction reads all 32 lanes, even when fragments look
   redundant.
@@ -169,8 +166,6 @@ combining the two took 2.69 ms. The whole-prompt results also include other stag
   spilled registers. Measure combinations directly.
 - **Check masked data as well as scores.** Zero out unused value rows when scratch
   may be uninitialized. A zero probability multiplied by a NaN still produces a NaN.
-- **No score matrix means no cheap re-read.** If a later stage needs the full attention
-  matrix, this kernel cannot supply it without recomputing scores.
 
 <!-- BEGIN GENERATED REFERENCES -->
 

@@ -80,8 +80,8 @@ lineage:
 ## What it does
 
 Hy4.1's dense projections are Q8_0: each group of 32 weights has an FP16 scale and 32 signed
-int8 values. For prefill, the matrix units want FP16 operands, and reading the int8 codes
-one row at a time wastes the panel locality that decode already exploits.
+int8 values. The prefill matrix units take FP16 operands, so the int8 codes must be
+converted first.
 
 This technique stores Q8_0 weights in 16-column panels, unpacks codes into FP16 mantissas by
 byte permutes, and multiplies packed FP16 activations with one power-of-two row scale on
@@ -142,9 +142,9 @@ combined a wider set of few-row projections with selective history packing and e
 planning changes. For 1 / 9 / 40 rows after a 2,048-token prefix, latency changed from
 91.7 / 157 / 261 to 75.6 / 142 / 257 ms. These are separate baselines.
 
-For comparison, the tuned model card reports 836 / 1,028 / 1,146 / 1,132 tok/s prefill
-on repeated text at exactly 512 / 1,024 / 4,096 / 16,384 tokens. Those rates include
-attention and expert changes. The card's decode measurements use different prompts.
+For comparison, the tuned model card reports 836 / 1,028 / 1,146 / 1,132 tok/s prefill on
+repeated text at exactly 512 / 1,024 / 4,096 / 16,384 tokens. Those rates include attention
+and expert changes.
 
 ## Tradeoffs and pitfalls
 
@@ -152,9 +152,8 @@ attention and expert changes. The card's decode measurements use different promp
   from 1.31 to 2.03 ms. Retune the boundary for other shapes.
 - **Measure tails separately.** Joining projections improved throughput at 513, 520 and
   700 tokens. The 1/9/128-token latency comparison instead measures the few-row path.
-- **Separate storage from arithmetic.** The few-row path converts FP32 router weights
-  inside the kernel. Larger products amortize a separate conversion over many tiles.
-  Reading FP32 storage directly does not make the matrix product FP32.
+- **Router weights are converted in two places.** The few-row path converts FP32 router
+  weights inside the kernel. Larger products amortize a separate conversion over many tiles.
 - **Panel layout is shared with decode.** Changing the 16-column panel layout affects both
   the WMMA prefill kernel and the integer dot-product decode path in
   [hy4-single-plane-int8-activation-panel](<./hy4-single-plane-int8-activation-panel.md>).

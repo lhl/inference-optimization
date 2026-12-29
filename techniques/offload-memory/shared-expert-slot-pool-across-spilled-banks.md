@@ -69,7 +69,6 @@ lineage:
 When a large MoE model spills some routed expert banks from VRAM to pinned host memory, a
 per-bank cache divides the available device slots among banks. If one bank is hot while
 another is cold, the cold bank's slots sit idle and the hot bank keeps paying PCIe reads.
-The result is worse than the total slot count suggests.
 
 This technique replaces per-bank expert caches with one device slot pool shared by every
 spilled bank. Each bank keeps its own mapping into the shared pool, the pool spills to twice
@@ -84,12 +83,13 @@ sharing 3,672 slots.
   consumers from reading a slot while it is being replaced. The pool invariants are checked at 20, 256, 300 and 1,000 slots.
 - **Spill target of twice the shortfall.** The pool sizes its spill target at twice the
   measured shortfall, subject to host capacity. This leaves room for roughly half the
-  spilled experts on device. It is a sizing heuristic, not a guarantee against thrashing.
-- **Separate promotion from lookup.** Small routed batches can promote experts and
-  rewrite expert IDs to slot IDs. The [sorted path](https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/nemochonk_residency.py)
-  instead splits chunks into pool hits and host reads without promoting the whole prompt.
-  It falls back to the original bank off stream zero. Never publish remapped IDs without
-  ordering the corresponding copies before the reader.
+  spilled experts on device.
+- **Separate promotion from lookup.** Small routed batches can promote experts and rewrite
+  expert IDs to slot IDs. The
+  [sorted path](https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/nemochonk_residency.py)
+  instead splits chunks into pool hits and host reads without promoting the whole prompt. It
+  falls back to the original bank off stream zero. Each copy must finish before a reader
+  uses the remapped ID.
 - **MTP and AR modes.** Both the MTP path and the autoregressive path use the same pool;
   the 18-prompt battery was faster in both modes.
 - **Resident-bank accounting.** Banks that fit entirely in VRAM stay mapped directly; only
@@ -103,9 +103,8 @@ MXFP4 experts are close enough to the VRAM limit that a few banks must spill, an
 set changes with the prompt. A fixed per-bank split cannot follow that working set; a shared
 pool lets any bank use any free slot.
 
-PCIe 4.0 x8 makes host-to-device expert reads expensive, so the pool must avoid thrashing.
-The host sets the budget, but the GPU manages slot replacement. Counting bytes served
-from each location helps distinguish better reuse from merely changing the spill budget.
+PCIe 4.0 x8 makes host-to-device expert reads expensive, so repeated eviction is costly. The
+host sets the budget, but the GPU manages slot replacement.
 
 ## Results
 
@@ -122,22 +121,22 @@ no prefix reuse and one repeat. It changed spill depth and slot count as well as
 | First token at 65 / 512 / 2,048 / 4,096 tokens | 688 / 1,262 / 2,199 / 4,361 ms | 221 / 630 / 1,288 / 2,516 ms |
 
 The 18-prompt battery was faster in all 18 prompts in both MTP and AR modes. Pool invariants
-passed for 20/256/300/1,000 slots, and 36/36 battery outputs plus 4/4 prefill digests matched
-the previous commit. The [experiment report](https://github.com/shisa-ai/hipEngine/commit/6713a5d3e1)
-includes an earlier change in its long-prompt comparison. Do not attribute the full first-token
-improvement to pooling alone.
+passed for 20/256/300/1,000 slots, and 36/36 battery outputs plus 4/4 prefill digests
+matched the previous commit. The
+[experiment report](https://github.com/shisa-ai/hipEngine/commit/6713a5d3e1) includes an
+earlier change in its long-prompt comparison. The first-token gains are therefore not from
+pooling alone.
 
 ## Tradeoffs and pitfalls
 
 - **Pool sizing needs a spill target.** Spilling only the shortfall can leave little room for slots. Twice
   the shortfall was the measured setting. Re-tune when the resident footprint or expert
   working set changes.
-- **Dispatch is not a measured crossover.** The tested implementation used sorted
-  dispatch above 64 tokens. The first-token comparison starts at 65; it does not show
-  that bypassing the pool wins for shorter prompts.
-- **Shared pool changes eviction behavior.** A hot bank can evict a cold bank's slots, which
-  is the point, but it means per-bank residency is no longer predictable. Keep the invariant
-  tests and digests when changing the policy.
+- **Prompts of 64 tokens or fewer were not compared.** Sorted dispatch applies above 64
+  tokens, and the first-token comparison starts at 65.
+- **Shared pool changes eviction behavior.** A hot bank can evict a cold bank's experts, so
+  per-bank residency is no longer predictable. Keep the invariant tests and digests when
+  changing the policy.
 - **Only spilled banks participate.** Reducing the unread packed footprint can move banks
   from spilled to resident, changing the slot count and the benefit; see
   [tiered-expert-placement-vram-ram-nvme](<./tiered-expert-placement-vram-ram-nvme.md>) for the placement side.

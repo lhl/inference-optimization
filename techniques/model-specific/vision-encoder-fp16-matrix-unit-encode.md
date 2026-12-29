@@ -65,10 +65,9 @@ lineage:
 
 ## What it does
 
-Vision towers are dense transformer encoders over image patches. They have no autoregressive
-loop, so prefill efficiency is the whole encode cost: dense projections dominate, and
-attention over patch tokens is the second cost. Running those projections on scalar or
-vector FP32 units leaves the FP16 matrix units idle.
+Vision towers are dense transformer encoders over image patches. Dense projections are the
+largest cost and attention over patch tokens is the second. Running those projections on
+scalar or vector FP32 units leaves the FP16 matrix units idle.
 
 This technique runs vision-tower dense projections on FP16 matrix units and fuses attention
 without storing the score matrix. Attention uses a sampled sweep to set each query's softmax
@@ -82,27 +81,26 @@ gfx1151 it cut NemoChonk Flash image encode by roughly 4x at both tested resolut
 - **Fused attention, two passes.** The kernel does not materialize the patch-by-patch score
   matrix. A sampled sweep computes a softmax origin for each query, and the full sweep uses
   that origin to accumulate the normalized result. This keeps the score tile in registers.
-- **Check the estimate.** The [kernel](https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/vision/hy4_vision.hip)
+- **Check the estimate.** The
+  [kernel](https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/vision/hy4_vision.hip)
   samples every eighth block of 32 keys. If any valid query's actual peak exceeds its
   sampled origin by more than 8, the whole workgroup discards the result and repeats the
-  full sweep using the measured peaks. This is a conservative threshold, not a clamp.
+  full sweep using the measured peaks.
 - **Channel-head variants.** The kernel has variants for 65-80 and 113-128 channel heads,
   covering the vision towers used by the supported models.
-- **Error check.** The attention error equals the error from rounding the operands to FP16;
-  the fused two-pass form does not add a measurable error beyond that.
+- **Error check.** The attention error equals the error from rounding the operands to FP16.
 
 ## Why it fits the hardware and the model
 
-gfx1151 has fast FP16 WMMA but comparatively little benefit from FP32 vector math on dense
-vision projections. The vision tower has a fixed, large batch of patch tokens, so its dense
-products map cleanly onto matrix-unit tiles. Attention is over a few thousand patches; a
-stored score matrix would be large and bandwidth-heavy, while the fused kernel keeps tiles
-in registers.
+On gfx1151, FP16 WMMA is faster than FP32 vector math for dense projections. An image
+supplies enough patch tokens at once to fill the matrix-unit tiles. Attention is over a few
+thousand patches; a stored score matrix would be large and bandwidth-heavy, while the fused
+kernel keeps tiles in registers.
 
-Score and value products accumulate in FP32. It is the **unnormalized exponential**
-passed to the value product as an FP16 operand that risks overflow when the sampled
-maximum is too low. The retry avoids rescaling the output accumulator after each key
-block, at the cost of extra work for groups with missed peaks.
+Score and value products accumulate in FP32. The unnormalized exponential is passed to the
+value product as FP16, so it can overflow when the sampled maximum is too low. The retry
+avoids rescaling the output accumulator after each key block, at the cost of extra work for
+groups with missed peaks.
 
 ## Results
 
@@ -116,24 +114,21 @@ NemoChonk Flash encoders on a Radeon 8060S (`gfx1151`, balanced power profile). 
 | Dense optimization only, before fusing attention, 560x448 / 896x896 | — | 1.07 / 5.2 s |
 | Split BF16 activations, 560x448 | — | 1.66 s |
 
-Median row difference from FP32 was 0.2%, but some rows differed by up to **64%**.
-Changing pixels by 0.01% moved those same rows by comparable amounts in FP32. That
-sensitivity does not establish downstream accuracy. Hy4.1 vision tower bring-up on the same path passed manual image checks.
+Median row difference from FP32 was 0.2%, but some rows differed by up to **64%**. Changing
+pixels by 0.01% moved those same rows by comparable amounts in FP32. The effect on NemoChonk
+Flash's answers was not reported. Hy4.1 vision tower bring-up on the same path passed manual
+image checks.
 
 ## Tradeoffs and pitfalls
 
-- **Check the feed-forward path separately.** In a [seven-image Nano test](https://github.com/shisa-ai/hipEngine/commit/1cb27b12ae),
-  gated activations reached 69,172 on one photo, above the FP16 maximum of 65,504.
-  Retrying attention cannot repair a non-finite projection. Dividing the gated input by
-  64 before conversion and multiplying the product by 64 restored finite features
-  (median row difference 0.17% from FP32 on that image). Recheck the range on new inputs.
+- **Check the feed-forward path separately.** In a
+  [seven-image Nano test](https://github.com/shisa-ai/hipEngine/commit/1cb27b12ae), gated
+  activations reached 69,172 on one photo, above the FP16 maximum of 65,504. Retrying
+  attention cannot repair a non-finite projection. Dividing the gated input by 64 before
+  conversion and multiplying the product by 64 restored finite features (median row
+  difference 0.17% from FP32 on that image).
 - **Splitting BF16 activations was slower.** A 560x448 split-activation variant took 1.66 s
   against 0.78 s for the FP16 path.
-- **Error is not zero.** Median row difference is 0.2% from FP32 and outlier rows move with
-  tiny pixel changes even in FP32. Validate image quality on the target model rather than
-  expecting bit-exact vision features.
-- **No score matrix reuse.** If a consumer needs the full attention matrix, this kernel
-  cannot provide it without recomputation.
 - **Vision tower geometry is fixed.** The channel-head variants cover the supported towers;
   a new tower with a different head width needs its own kernel variant.
 

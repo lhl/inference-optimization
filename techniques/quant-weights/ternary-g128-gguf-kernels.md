@@ -113,10 +113,9 @@ T16 copy, described in [t16-output-tile-gguf-replacement-layout](<./t16-output-t
   Rotate the input with the corresponding signed Hadamard transform, quantize to int8
   with an FP32 scale per 128 activations and save an integer sum per 32.
 - **Correct the offset once.** The unpacker returns nonnegative codes with offsets
-  `z = 1, 4, 13` respectively. Compute `dot(code, x) - z * sum(x)` before rescaling.
-  This recovers the signed dot of the quantized operands, not the original FP32 product.
-  Expert formats `T3_2` and `U9_2` share one wave across 4 or 8 output rows; dense
-  `U27_1` keeps one row per wave because row sharing lost more than it saved.
+  `z = 1, 4, 13` respectively. Compute `dot(code, x) - z * sum(x)` before rescaling. Expert
+  formats `T3_2` and `U9_2` share one wave across 4 or 8 output rows; dense `U27_1` keeps
+  one row per wave because row sharing lost more than it saved.
 - **Multi-request dense decode.** For 2-8 active requests, dense projections unpack each
   weight once for the whole row batch instead of sending each row through the 128-row prompt
   kernel. Four output rows per wave help at 7-8 requests; one row per wave remains best below
@@ -139,12 +138,12 @@ T16 copy, described in [t16-output-tile-gguf-replacement-layout](<./t16-output-t
 
 ## Why it fits the hardware and the model
 
-Decode on gfx1151 is bandwidth- and launch-bound: routed experts dominate bytes read per
-token, and a format that saves bits only helps if the decode kernel keeps vector units busy
-while streaming those bytes. [Grouping output rows](https://github.com/shisa-ai/hipEngine/commit/64f8221443)
-keeps more lanes busy when one row has too few groups to fill a wave. This differs from
-multi-request decode, which reuses weights across activations. The kernel credits
-TernaryNet/llama.cpp (`ce0c72e`) for the trit unpacking.
+Memory bandwidth and launch overhead limit decode on gfx1151, and routed experts account for
+most of the bytes read per token.
+[Grouping output rows](https://github.com/shisa-ai/hipEngine/commit/64f8221443) keeps more
+lanes busy when one row has too few groups to fill a wave. This differs from multi-request
+decode, which reuses weights across activations. The kernel credits TernaryNet/llama.cpp
+(`ce0c72e`) for the trit unpacking.
 
 The group is large enough to keep scale overhead small while remaining aligned with the
 32-value chunks the matrix units consume. The `T3_2`/`U9_2` expert formats and `U27_1`
@@ -177,17 +176,15 @@ from a different revision (`a40b4ce4c`). These are end-to-end measurements.
 - **Row sharing is format-specific.** 4/8-row wave sharing helps `T3_2` and `U9_2` experts
   but slowed single-request dense `U27_1`. Tune multi-request dense decode separately.
 - **The BF16 panel threshold is row-dependent.** Below 1,024 rows the int8 path wins; above
-  it, expanding to BF16 panels is faster. Re-measure after changing row tiling or the
-  matrix-unit schedule.
+  it, expanding to BF16 panels is faster.
 - **Tiles above 128 rows did not pay.** A 256-row tile was about 5% slower on real routes,
   and splitting one kernel per tile size was about 3% slower because most real routes fall in
   97-128-row tiles.
-- **Repeated experts need not justify grouping.** At eight requests, 24% of expert
-  uses repeated. Computing up to eight uses per job took 76.8 ms per step versus
-  66.6 ms for separate jobs, despite bit-identical results. The dense batching win did
-  not transfer to experts.
-- **Test arithmetic as well as storage.** The packed weights stay unchanged, but int8
-  activation quantization and BF16 panel expansion introduce different rounding points.
+- **Grouping repeated experts was slower.** At eight requests, 24% of expert uses repeated.
+  Computing up to eight uses per job took 76.8 ms per step versus 66.6 ms for separate jobs,
+  despite bit-identical results.
+- **The two prefill paths round differently.** One quantizes activations to int8; the other
+  expands weights to BF16.
 
 <!-- BEGIN GENERATED REFERENCES -->
 

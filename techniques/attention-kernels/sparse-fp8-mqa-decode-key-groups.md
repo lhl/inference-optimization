@@ -73,12 +73,11 @@ lineage:
 
 ## What it does
 
-NemoChonk Flash's sparse MQA layer uses 32 query heads, one KV head and a 256-dim head over an FP8
-E4M3 paged KV cache. The indexer scores candidate keys with eight heads and selects the top 2,048.
-The 16-query-head and four-index-head groups used in prefill are subdivisions of those totals.
-The attention kernel gathers the selected keys. A decode kernel that gives one workgroup
-one query row resolves the same cache rows repeatedly and leaves most lanes idle in the value
-sum.
+NemoChonk Flash's sparse MQA layer uses 32 query heads, one KV head and a 256-dim head over
+an FP8 E4M3 paged KV cache. The indexer scores candidate keys with eight heads and selects
+the top 2,048. The attention kernel gathers the selected keys. A decode kernel that gives
+one workgroup one query row resolves the same cache rows repeatedly and leaves most lanes
+idle in the value sum.
 
 This kernel scores index keys in groups of 1,024, resolves each paged cache row once, reads
 four FP8 codes per load, and splits keys across lanes for the value sum. It keeps the paged
@@ -92,8 +91,7 @@ KV layout. The index scorer and the attention consumer are separate kernels.
 - **Resolve cache rows once.** Paged KV rows are looked up once per selected row and reused
   for the score and value passes, removing repeated page-table lookups.
 - **Four FP8 codes per load.** The FP8 E4M3 block layout is read four codes at a time, with
-  a power-of-two scale per 128 values. Check the result against a reference after
-  changing the reduction order.
+  a power-of-two scale per 128 values.
 - **Lane-split value sum.** Selected-key value accumulation distributes keys across lanes and
   reduces partial sums, so all lanes contribute instead of one lane walking the list.
 - **Dense fallback.** Below the sparse threshold the layer still uses dense FP8 attention.
@@ -103,14 +101,14 @@ KV layout. The index scorer and the attention consumer are separate kernels.
 ## Why it fits the hardware and the model
 
 For one decoded token, a single index workgroup has to scan more keys as context grows.
-[Splitting the scan](https://github.com/shisa-ai/hipEngine/commit/ac02dbee5f) lets independent workgroups
-score different ranges for that same token. On gfx1151 the wave32 machine needs enough independent keys in
-flight to hide FP8 loads and page-table latency. Grouping 1,024 keys and splitting the value
-sum across lanes supplies that work without changing the cache format or selection set.
+[Splitting the scan](https://github.com/shisa-ai/hipEngine/commit/ac02dbee5f) lets
+independent workgroups score different ranges for that same token. Splitting the value sum
+across lanes gives idle lanes work. Neither change alters the cache format or the selected
+keys.
 
-FP8 roughly halves the BF16 payload before scale metadata; keeping decode in FP8 avoids materializing a
-dequantized copy. The indexer scans candidates, while sparse attention reads only selected rows.
-The combined measurement does not isolate the benefit of fewer page lookups.
+FP8 roughly halves the BF16 payload before scale metadata; keeping decode in FP8 avoids
+materializing a dequantized copy. The indexer scans candidates, while sparse attention reads
+only selected rows. The benefit of fewer page lookups was not measured separately.
 
 ## Results
 
@@ -125,8 +123,7 @@ and the real TernaryNet GGUF for decode throughput.
 | Real decode after 1 token | 16.17 tok/s | 16.18 tok/s |
 
 The operator gate passed against a float64 reference. After one token there is little
-candidate history to split, and the decode rate barely changed. Measure this path after
-long prompts as well as on a short decode benchmark.
+candidate history to split, and the decode rate barely changed.
 
 **Separate dense test on W7900.** On NemoChonk Nano, reusing the sparse attention
 body without the index scan and loading 32 bytes at a time cut two-row attention from
@@ -137,14 +134,13 @@ generated tokens.
 ## Tradeoffs and pitfalls
 
 - **The 1,024-key group is a decode shape.** Prefill uses the WMMA four-wave kernel in
-  [fp8-mqa-wmma-paged-prefill](<./fp8-mqa-wmma-paged-prefill.md>); do not force the decode grouping onto prefill.
-- **Keep the paged contract.** The kernel relies on the FP8 E4M3 per-128 UE8M0 scale and
-  paged KVLiveSpans tables. Changing either requires rerunning parity against strict flash.
-- **Dense and sparse paths differ.** The dense path below the threshold was later optimized
-  separately; measure both sides of the threshold.
-- **Parity is not bit identity.** The W7900 dense comparison changed reduction order
-  and generated tokens. It passed the float64 operator test; teacher-forced ΔNLL was
-  +0.00032 over 3,267 tokens relative to the previous kernel.
+  [fp8-mqa-wmma-paged-prefill](<./fp8-mqa-wmma-paged-prefill.md>).
+- **Keep the paged contract.** The kernel requires one UE8M0 (power-of-two) scale per 128
+  FP8 values and hipEngine's paged cache tables. Changing either requires a new check
+  against the reference kernel.
+- **Generated tokens can change.** The W7900 dense comparison changed reduction order and
+  generated tokens. It passed the float64 operator test; teacher-forced ΔNLL was +0.00032
+  over 3,267 tokens relative to the previous kernel.
 
 <!-- BEGIN GENERATED REFERENCES -->
 

@@ -86,15 +86,13 @@ IQ3_S expert shapes had no fast kernel at all.
 This technique shares one decoder that unpacks eight IQ values at a time from whole words
 across decode, verify and routed prefill. Dense K-quant matrices are unpacked once into a
 transient FP16 buffer for WMMA prefill, while IQ experts are dispatched through a tile map
-to WMMA kernels. The result turns Qwen4 IQ prefill from a decode-bound path into a
-matrix-unit path.
+to WMMA kernels.
 
 ## How it works
 
 - **Whole-word IQ windows.** IQ4_XS, IQ3_S and IQ3_XXS codebook indices are read as
   eight-value windows from whole words, then decoded through the shared codebook lookup. One
-  decoder serves rows=1 decode, multi-row verify and routed prefill. Sharing unpack logic
-  does not force identical subsequent casts or reductions.
+  decoder serves rows=1 decode, multi-row verify and routed prefill.
 - **Transient FP16 dense prefill.** Dense K-quant matrices (Q4_K, Q5_K, Q6_K) are unpacked
   once to FP16 for a WMMA prefill launch. The FP16 copy is transient, not a resident weight
   copy; it avoids the per-row decode fallback without doubling the model footprint.
@@ -109,12 +107,11 @@ matrix-unit path.
 
 ## Why it fits the hardware and the model
 
-gfx1100 has WMMA but no native IQ decode instruction, so the win comes from decoding each
-block once into a matrix-unit-friendly layout rather than decoding it once per row. The
-whole-word window decoder is shared across row counts, keeping the codebook arithmetic
-consistent between decode and prefill. The transient FP16 dense unpack costs memory bandwidth
-once per launch, but on a 4,096-token prompt that is far cheaper than running rows=1 decode
-for every token.
+gfx1100 has no IQ decode instruction, so unpacking is expensive. This technique unpacks each
+block once for the matrix units instead of once per row. The whole-word window decoder is
+shared across row counts, keeping the codebook arithmetic consistent between decode and
+prefill. The transient FP16 dense unpack costs memory bandwidth once per launch, but on a
+4,096-token prompt that is far cheaper than running rows=1 decode for every token.
 
 On a 24 GB card, the transient FP16 buffer still counts toward peak memory. Size it for
 one active matrix, not the sum of every projection in the model.
@@ -150,20 +147,20 @@ These gains do not isolate the decoder.
 The W7900 UD-IQ3_XXS gate measured mean ΔNLL +0.0003 nats/token and 16/16 retrieval
 in both arms. This run predates the dense one-row and few-row kernels.
 
-Separately, the [W7900 v0.13.0 release](https://github.com/shisa-ai/hipEngine/blob/v0.13.0/README.md) measured
-Qwen4 UD-IQ3_XXS at 3,426.9 tok/s prefill / 110.8 decode and 3,184.0 / 143.5 with MTP;
-UD-Q4_K_XL measured 4,147.4 / 103.0 and 3,761.5 / 143.4 with MTP (512 inputs / 128 decode
-steps). The release table alone does not identify the KV precision or drafter for every run.
+Separately, the
+[W7900 v0.13.0 release](https://github.com/shisa-ai/hipEngine/blob/v0.13.0/README.md)
+measured Qwen4 UD-IQ3_XXS at 3,426.9 tok/s prefill / 110.8 decode and 3,184.0 / 143.5 with
+MTP; UD-Q4_K_XL measured 4,147.4 / 103.0 and 3,761.5 / 143.4 with MTP (512 inputs / 128
+decode steps). The table does not state the KV precision or drafter for every run.
 
 ## Tradeoffs and pitfalls
 
-- **Transient FP16 is per launch.** It avoids a resident duplicate, but a very small prompt
-  may not amortize the unpack. Use the few-row IQ kernel for small row counts.
-- **Do not conflate the workloads.** The separate Qwen3.8 verification test took 4.05 s
-  with the fallback, 2.59 s with the wider kernel and 2.78 s without the extra proposals.
-  Every fixture row matched the one-row kernel bit for bit. gfx1151 compiled but was not timed.
-- **Quality depends on the GGUF.** The kernel does not change the IQ codebooks or scales.
-  The measured ΔNLL is for the UD-IQ3_XXS checkpoint against its reference.
+- **Transient FP16 is per launch.** Use the few-row IQ kernel for small row counts, which do
+  not repay the cost of unpacking the whole matrix.
+- **Falling back to separate rows is slow.** A Qwen3.8 verification test took 4.05 s with
+  the fallback, 2.59 s with the wider kernel and 2.78 s without the extra proposals. Every
+  fixture row matched the one-row kernel bit for bit. The gfx1151 build compiled but was not
+  timed.
 
 <!-- BEGIN GENERATED REFERENCES -->
 

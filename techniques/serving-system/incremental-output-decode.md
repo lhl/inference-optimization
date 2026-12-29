@@ -70,12 +70,11 @@ lineage:
 
 A streaming server emits tokens one at a time. A straightforward implementation stores the
 full token list and calls the tokenizer's decoder on the entire answer whenever a new token
-commits. That is convenient and correct, but the decode cost grows with answer length, and on
-a fast GPU the host-side re-decode can dominate the gap between model steps.
+commits. The cost of each call grows with answer length and adds to the gap between model
+steps.
 
 This technique keeps the detokenized answer state and decodes only the newly committed
-tokens as the stream advances. The goal is to match whole-answer decoding without
-rescanning the answer on every update.
+tokens as the stream advances. The text matches whole-answer decoding.
 
 ## How it works
 
@@ -95,14 +94,12 @@ rescanning the answer on every update.
 
 On a W7900 running Qwen4, decode is fast enough that host overhead is visible as GPU idle
 time between cycles. Re-decoding every prefix of an n-token answer visits a total of
-`n(n+1)/2` token positions. Processing each token once removes that quadratic work, but
-other host costs can still grow. On NemoChonk Nano the idle gap
-between cycles fell from 379 us early and 1,918 us late to 246 and 393 us, which is why the
-last sixth of a long answer improved more than the first.
+`n(n+1)/2` token positions. Processing each token once removes that quadratic work. On
+NemoChonk Nano the idle gap between cycles fell from 379 us early and 1,918 us late to 246
+and 393 us.
 
-Measure the tokenizer separately from the GPU. On the Qwen4 synthetic test, decoding
-the full answer once took 2.7 ms at 4,000 tokens and 10.7 ms at 16,000. A benchmark
-that stops after a few dozen tokens can miss this cost.
+On the Qwen4 synthetic test, decoding the full answer once took 2.7 ms at 4,000 tokens and
+10.7 ms at 16,000. A benchmark that stops after a few dozen tokens can miss this cost.
 
 ## Results
 
@@ -125,16 +122,9 @@ Token IDs and text matched exactly in both comparisons.
 
 ## Tradeoffs and pitfalls
 
-- **State must match the tokenizer's decoder.** Incremental decoding is only safe when the
-  tokenizer's decode state is deterministic and can consume committed blocks; a decoder that
-  rewrites earlier text (for example, byte-fallback cleanup across a boundary) needs its own
-  state handling.
-- **Do not decode uncommitted drafts.** Speculative drafts may be rejected; feed only
-  committed tokens to the incremental decoder.
-- **The gain is host-side.** A workload with very short answers or slow decode will see less
-  benefit; measure long streamed answers where the old cost grew with length.
-- **No output change.** This is a pure serving optimization; keep the token/text equality
-  check when changing the commit path.
+- **State must match the tokenizer's decoder.** A decoder that rewrites earlier text, such
+  as byte-fallback cleanup across a token boundary, needs its own state handling.
+- **Short answers gain little.** The old cost grew with answer length.
 
 <!-- BEGIN GENERATED REFERENCES -->
 

@@ -88,14 +88,14 @@ when the workload benefits.
 
 ## How it works
 
-- **Match activations to the nibbles.** The [packed matrix](https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/int4_g128_expert.hip)
-  stores `q + 8`, even weights in the low nibble and odd weights in the high nibble.
-  This fixed bias is not a learned zero point. Arrange each 32-value input as evens
-  then odds so one 16-byte load serves both halves. Prefill folds offset removal and
-  the group scale into an FP16 fused multiply-add.
+- **Match activations to the nibbles.** The
+  [packed matrix](https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/int4_g128_expert.hip)
+  stores `q + 8`, even weights in the low nibble and odd weights in the high nibble. Arrange
+  each 32-value input as evens then odds so one 16-byte load serves both halves. Prefill
+  folds offset removal and the group scale into an FP16 fused multiply-add.
 - **Once-per-chunk row staging.** A staging kernel writes packed rows and scales to device
-  buffers that subsequent kernels can read. These buffers outlive a workgroup, unlike LDS. Up to 1,024 rows, gate/up selects
-  rows from the staged copy; larger chunks gather rows into expert order first.
+  buffers that subsequent kernels can read. Up to 1,024 rows, gate/up selects rows from the
+  staged copy; larger chunks gather rows into expert order first.
 - **16-row expert tiles.** The matrix-unit tile covers 16 rows so routed token-expert pairs
   share weight loads. Gate/up and down use the same tile geometry; the shipped 4,096-token
   uniform case takes 18.6 + 9.0 ms.
@@ -108,15 +108,14 @@ when the workload benefits.
 
 ## Why it fits the hardware and the model
 
-The [Hy4.1 model card](https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-HY4.1-FLASH.md)
-reports 88 GiB for the model before request allocations. Budget separately for context and
-staging buffers. The INT4 storage format does not imply that the matrix product uses INT4 operands.
+The
+[Hy4.1 model card](https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-HY4.1-FLASH.md)
+reports 88 GiB for the model before request allocations.
 
-gfx1151's FP16 WMMA tile and wave32 execution favor 16-row tiles and row reuse across experts.
-Staging token rows once per chunk removes redundant gathers, while a power-of-two scale keeps
-the activation conversion cheap. Sharing unpacked weight panels through LDS slowed all three tested
-variants. Timings alone cannot distinguish synchronization cost from reduced occupancy
-or insufficient reuse.
+gfx1151's FP16 WMMA tile and wave32 execution favor 16-row tiles and row reuse across
+experts. Staging token rows once per chunk removes redundant gathers, while a power-of-two
+scale keeps the activation conversion cheap. Sharing unpacked weight panels through LDS
+slowed all three tested variants. The cause was not isolated.
 
 ## Results
 
@@ -139,17 +138,11 @@ larger chunks gather packed FP16 rows before the product.
 
 ## Tradeoffs and pitfalls
 
-- **No requantization, but format-specific.** The kernel assumes symmetric INT4 group-128 with
-  BF16 scales and no zero point. An asymmetric or differently grouped checkpoint needs a
-  different decoder.
+- **Format-specific.** The kernel assumes symmetric INT4 group-128 with BF16 scales and no
+  zero point. An asymmetric or differently grouped checkpoint needs a different decoder.
 - **Order work for reuse.** In a separate [2,048-token replay](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-expert-load-ahead-Xexz6EGcXFmo.md),
   loading weights ahead barely changed down (6.81 to 6.80 ms). Scheduling row groups
   of an expert on the same output columns together instead took 5.51 ms.
-- **Row staging has a threshold.** Up to 1,024 rows, selecting from the staged copy is cheap;
-  larger chunks gather into expert order first. Re-measure after changing the chunk size.
-- **Test activation precision separately.** Reading INT4 unchanged does not guarantee
-  identical logits after scaling and casting the activations. Compare the staged and
-  gathered paths on the same routing decisions before changing the crossover.
 
 <!-- BEGIN GENERATED REFERENCES -->
 

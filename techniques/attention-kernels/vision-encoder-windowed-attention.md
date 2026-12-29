@@ -90,9 +90,9 @@ this approach still stores scores for a block.
 
 ## Why it fits the hardware and the model
 
-At 2000x2000 the full score matrix alone takes about 17 GB. The model itself only needs local
-attention in most layers, so computing windows is both smaller and faster. Blocking global
-layers limits peak workspace without changing their receptive field.
+At 2000x2000 the full score matrix alone takes about 17 GB. Most layers use only local
+attention, so computing one window at a time takes less memory and less work. Blocking
+global layers limits peak workspace without changing their receptive field.
 
 The [encoder comparison](https://github.com/shisa-ai/hipEngine/commit/be54045dfd) counts
 score storage, not total device memory. For `n` patches, `h` heads and query block size `b`,
@@ -110,16 +110,12 @@ Measured on a Radeon 8060S (`gfx1151`) with Muse Glimmer 1.5.
 | Relative error to FP32 CPU reference (448x448) | 5.3e-05 | 5.3e-05 |
 
 ## Tradeoffs and pitfalls
-
-- **Window sizes are model-specific.** The 37 local layers use windows of at most 1,024
-  patches; a different ViT with different window geometry needs its own dispatch.
-- **Global work remains quadratic.** Each query still sees every key. Smaller blocks
-  reduce workspace but require more launches. Check both latency and reference error.
-- **Layer-by-layer waits cost some overlap.** Waiting per layer keeps cancellation and
-  watchdog behavior healthy but gives up cross-layer launch overlap. Do not remove the waits
-  without checking cancellation and stall behavior.
-- **Separate memory and time.** The 2000x2000 test reports a workspace reduction and
-  an absolute encode time, not a measured speedup at that size.
+- **Global work remains quadratic.** Each query still sees every key. Smaller blocks reduce
+  workspace but require more launches.
+- **Layer-by-layer waits cost some overlap.** Waiting after each layer lets a cancelled
+  request stop early but prevents launches from overlapping across layers.
+- **No baseline time at 2000x2000.** The source reports 39 s after the change and no time
+  before it.
 
 <!-- BEGIN GENERATED REFERENCES -->
 

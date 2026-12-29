@@ -106,12 +106,11 @@ long server run needed only one rescue.
 
 ## Why it fits the hardware and the model
 
-A model-free Q4 WMMA prefill workload reproduced the stall on gfx1151. That rules out
-a particular checkpoint as a prerequisite but does not establish the cause. Tests varied
-clock caps, clock gating, GFXOFF, prefetch, hardware queue count, per-launch drains and
-keepalives. Turning off all graphics clock gating had the strongest effect, but none
-eliminated stalls. The event counts alone do not establish why rates differed.
-A successful remap lets the process continue without reloading the model.
+A model-free Q4 WMMA prefill workload reproduced the stall on gfx1151. The stall does not
+depend on a particular checkpoint. Its cause is unknown. Tests varied clock caps, clock
+gating, GFXOFF, prefetch, hardware queue count, per-launch drains and keepalives. Turning
+off all graphics clock gating had the strongest effect, but none eliminated stalls. A
+successful remap lets the process continue without reloading the model.
 
 ## Results
 
@@ -159,10 +158,11 @@ decode with drafts was unchanged. See
 [cooperative-finalize-grid-barrier](<../attention-kernels/cooperative-finalize-grid-barrier.md>)
 for when this kind of barrier is safe.
 
-The [code-position test](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-code-position-3Enc8IbBH8tK.md)
-found 31 stalls in 2,372 bursts at offset 0 modulo 32 bytes, versus eight in 4,917 at
-the other seven offsets. A four-byte shift saw none in 1,416 bursts, but other kernels
-still stalled. Treat alignment as a diagnostic variable, not a fix.
+The
+[code-position test](https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-code-position-3Enc8IbBH8tK.md)
+found 31 stalls in 2,372 bursts at offset 0 modulo 32 bytes, versus eight in 4,917 at the
+other seven offsets. A four-byte shift saw none in 1,416 bursts, but other kernels still
+stalled.
 
 ## Tradeoffs and pitfalls
 
@@ -175,8 +175,6 @@ still stalled. Treat alignment as a diagnostic variable, not a fix.
   the other has none, and GPU power is unusually low for its clock speed. In a wave capture, one queue holds
   nearly every slot and its waves are at a few addresses in one kernel. The fix belongs in
   that kernel, not in the watchdog.
-- **Do not mistake a lower rate for a fix.** Clock gating off had no stalls in the main
-  comparison but stalled in an earlier run. The clock cap also only lowered the rate.
 - **gfx1151-specific.** The guard is active only on gfx1151. Other devices should not issue
   the ioctl without a reproduced stall.
 
