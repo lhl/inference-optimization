@@ -10,6 +10,7 @@ summary: Rank routed experts by measured use and place them hottest-first in VRA
   nothing is left on NVMe, because a disk read costs about 7x a RAM read and dominates batch-1
   decode.
 hardware:
+  - Radeon Pro W7900 (gfx1100, 48 GB)
   - 2x RTX 3090 (sm_86) + i7-12700K + 128 GB DDR4-3200
   - RTX 5090 + 128 GB DDR5
   - RTX 3090 + CMP 170HX + i9-10900X
@@ -26,6 +27,7 @@ model_features:
   - shared expert
   - MTP layer with its own experts
 models:
+  - NemoChonk Nano 95B-A7B
   - DeepSeek-V4.1-Flash-1017
   - Qwen3.8-Flash-Next
 bottleneck: memory bandwidth
@@ -83,6 +85,15 @@ projects:
     status: default
     date: 2026-10-21
     result: "Unsloth UD-IQ1_M on 2x3090 + DDR4: 12.3 tok/s decode, 109 tok/s 3K prefill"
+  - project: hipengine
+    status: default
+    date: 2026-12-26
+    result: >-
+      NemoChonk gfx1100 packed-only G32 storage reduced 16 -> 9 spilled banks, MTP
+      11.918 -> 10.575 ms/token, AR 14.613 -> 13.287. A shared device slot pool then moved
+      9 spilled banks x 123 slots to 14 banks sharing 3,672 slots, MTP 10.575 -> 9.113,
+      AR 13.287 -> 12.212, median first token 355 -> 138 ms; see
+      shared-expert-slot-pool-across-spilled-banks.
 lineage:
   origin: "The per-tier cost model and the rule 'every expert in VRAM or RAM, size the quant to fit'
     are dsx's own (FINDINGS section 3, written by the project's dsx sessions). Hot/cold placement by
@@ -119,6 +130,8 @@ lineage:
     - https://github.com/kvcache-ai/ktransformers/issues/2213
     - https://github.com/vincalkr/Strata-DSV4.1
     - https://x.com/k375u/status/2123778158914949446
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-packed-footprint-UoIKmWurkuys.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-shared-pool-14G2qXBnbbKQ.md
 ---
 
 ## What it does
@@ -283,6 +296,7 @@ dsx later reached 28-37 tok/s on 2x3090 + 128 GB DDR4. Contexts and evals differ
 - [Support for Deepseek V4.1 Flash](<https://github.com/kvcache-ai/ktransformers/issues/2213>)
 - [vincalkr/Almond](<https://github.com/vincalkr/Strata-DSV4.1>)
 - [Post by @k375u](<https://x.com/k375u/status/2123778158914949446>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-packed-footprint-UoIKmWurkuys.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-shared-pool-14G2qXBnbbKQ.md>)
 
 ## Related techniques
 

@@ -11,6 +11,8 @@ summary: Judge an arithmetic-changing candidate by teacher-forcing both candidat
   before setting absolute limits, because on deep hybrid MoE models a fixed KL/top-1 bar can sit
   below the reference's own reproducibility and reject every matrix-core kernel.
 hardware:
+  - Radeon Pro W7900 (gfx1100)
+  - Radeon RX 7900 XTX (gfx1100)
   - Radeon 8060S (gfx1151)
 hardware_features:
   - BF16 strict reference path and production matrix-core paths
@@ -19,6 +21,8 @@ model_features:
   - hybrid MoE, GDN/linear-attention and sparse-attention models
   - long-context retrieval
 models:
+  - Hy4 Flash GGUF
+  - Hy4.1 Flash INT4
   - Qwen4-35B-A3B
   - NemoChonk
   - Muse-Glimmer-1.5-30B
@@ -43,6 +47,17 @@ projects:
       KL 7.3e-3-1.12e-2 on the short suite and 9.1e-3-1.54e-2 on long rows, above the old limits.
       Qwen4-35B-A3B production passed with delta NLL +0.0009 and 16/16 retrieval; NemoChonk W8/FP8
       passed with delta NLL +0.00163 over 3,267 gold tokens and 16/16 retrieval"
+  - project: hipengine
+    status: default
+    date: 2026-12-27
+    result: >-
+      52-text gate with 95% margins: Hy4 Flash GGUF +0.0014 +/- 0.0027, Hy4.1 -0.0005 +/- 0.0020,
+      Qwen4 +0.0012 +/- 0.0038, UD-IQ3_XXS W7900 BF16 KV +0.0025 +/- 0.0036 and RX 7900 XTX
+      INT8 KV +0.0028 +/- 0.0041. W7900 UD-Q4_K_XL BF16 KV +0.0054 +/- 0.0040 failed
+      the 0.005 mean limit despite 16/16 retrieval.
+      Split-BF16 dense unpack was rejected: FP16-split -0.0004 +/- 0.0021, so more precision did
+      not lower loss. Residual 8-value/thread and F16 dense retests passed after earlier
+      0.0276/0.0282 NLL failures; FP32 block scores reduced loss above plain from 0.005 to 0.003.
 lineage:
   origin: "hipEngine production quality gate rewrite (docs/EXECUTION-PROFILES.md, 2026-12-11) and
     scripts/quality_gate.py, with the Qwen4 round-off envelope study of 2026-12-10"
@@ -53,6 +68,10 @@ lineage:
     - https://github.com/shisa-ai/hipEngine
     - https://github.com/shisa-ai/hipEngine/blob/main/docs/EXECUTION-PROFILES.md
     - https://github.com/shisa-ai/hipEngine/blob/main/scripts/quality_gate.py
+    - https://github.com/shisa-ai/hipEngine/commit/1fee1e72d4
+    - https://github.com/shisa-ai/hipEngine/commit/e4ca6271e5
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-27-gfx1100-qwen4-quality-52-texts/README.md
+    - https://github.com/shisa-ai/hipEngine/commit/246ec1a8e8
 ---
 
 ## What it does
@@ -78,6 +97,18 @@ own output defines the gold. Each arm runs its real generator path: prefill the 
 feed the previous gold token so each logit row predicts the next gold token. A model adapter can
 size prefill/decode steps to the known gold length (for example so a graph budget sees the
 remaining decode steps) and reuse the resident session where the model requires it.
+
+**Expanded 52-text protocol.** The [expansion](https://github.com/shisa-ai/hipEngine/commit/246ec1a8e8)
+adds 12 English and 12 Japanese texts, bringing each category to 14. Keep the original
+category weights when pooling scores so extra examples do not dilute other categories.
+Only the first gold file and retrieval suite run on every determinism repeat. The added
+texts run once per arm.
+
+The [gate implementation](https://github.com/shisa-ai/hipEngine/blob/main/scripts/quality_gate.py)
+reports a 95% half-width from variation across texts, not repeated runs of the same text.
+Positive ΔNLL means the candidate assigns less likelihood to the gold tokens. An interval
+that includes both zero and losses above the limit is inconclusive. Report that uncertainty
+separately from whether the measured mean crosses the threshold.
 
 **Binding checks.**
 
@@ -157,7 +188,7 @@ reproducibility, so they rejected every arithmetic change by construction.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/EXECUTION-PROFILES.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/scripts/quality_gate.py>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/EXECUTION-PROFILES.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/scripts/quality_gate.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/commit/1fee1e72d4>), [Citation 5](<https://github.com/shisa-ai/hipEngine/commit/e4ca6271e5>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-27-gfx1100-qwen4-quality-52-texts/README.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/commit/246ec1a8e8>)
 
 ## Related techniques
 

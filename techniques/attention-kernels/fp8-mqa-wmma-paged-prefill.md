@@ -17,13 +17,15 @@ hardware_features:
   - four waves per query token, each owning 64 output dimensions
   - LDS QK partial exchange
 model_features:
-  - 16 query heads, 1 KV head, head_dim 256 (MQA)
+  - 16 or 32 query heads in groups of 16, 1 KV head, head_dim 256 (MQA)
   - dense causal and sparse top-k indexer paths
   - paged KVLiveSpans tables and shuffled pages
 models:
+  - NemoChonk Flash 422B-A24B ternary GGUF
   - NemoChonk-Nano-95B-A7B-Preview (gfx1151)
 bottleneck: compute
 related:
+  - sparse-fp8-mqa-decode-key-groups
   - fp8-e4m3-kv-cache
   - bf16-q-with-fp8-kv
   - gfx1151-wmma-flash-prefill-16q2kv-d256
@@ -43,8 +45,15 @@ projects:
     status: default
     date: 2026-12-19
     result: "gfx1151 NemoChonk dense4 owner (512-thread, 4 query tokens sharing one K/V LDS tile, K/V staged in separate passes in 58,752 bytes, 96 VGPR no spills): bitwise identical to single-token owner across dense 1-2048 tokens and sparse cases; real 4096 profile MQA attention 135.37 -> 124.72 ms, wall 3157.18 -> 3138.93 ms; prefill 512 456.5 -> 455.3 ms, 1024 756.5 -> 754.0 ms, 4096 3184.0 -> 3156.3 ms; dense microbench 1024 tokens 1.42 -> 1.07 ms, 2048 tokens 5.56 -> 3.90 ms"
+  - project: hipengine
+    status: default
+    date: 2026-12-24
+    result: >-
+      gfx1151 NemoChonk Flash shapes (random weights, 4,096 tokens, top-k 2,048): 32-head MQA as two 16-head
+      matrix-unit passes cut 189 -> 20.1 ms/layer; 8-head index as two 4-head passes cut
+      87.9 -> 18.1 ms/layer plus packing (4,096 index rows at depth 8,192).
 lineage:
-  origin: Original to shisa-ai/hipEngine's NemoChonk gfx1151 attention work; it combines the
+  origin: Measured in shisa-ai/hipEngine's NemoChonk gfx1151 attention work; it combines the
     checkpoint's FP8 E4M3 paged KV contract with a WMMA prefill owner for the 16-head D256 MQA
     geometry while retaining strict flash/scalar fallbacks.
   credit:
@@ -55,11 +64,14 @@ lineage:
     - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/nemochonk.hip
     - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/nemochonk_device.py
     - https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-mqa-32-heads-XMpHQRsCFuYV.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-index-8-heads-VOrIWY6rTaaN.md
+    - https://github.com/shisa-ai/hipEngine/commit/19a73018bb
 ---
 
 ## What it does
 
-NemoChonk's 16-head, 256-dim MQA attention runs over an FP8 E4M3 paged KV cache whose scales are
+NemoChonk's 256-dim MQA attention runs over an FP8 E4M3 paged KV cache whose scales are
 one UE8M0 value per 128-wide block. The strict flash and scalar kernels are correct but slow for
 prefill: they convert and reduce scores without matrix instructions. This kernel routes dense
 causal and sparse indexer prefill through WMMA while preserving the FP8 cache's exact decode
@@ -71,7 +83,9 @@ output slice with a second WMMA after the online-softmax update.
 ## How it works
 
 - **Geometry and admission.** The WMMA route is selected when FP8 KV cache is active, exact
-  arithmetic is off, tokens are at least 16, and geometry is 16 heads x 256 dims. Other
+  arithmetic is off, tokens are at least 16, and D256 query heads form complete groups of 16.
+  The [Flash experiment](https://github.com/shisa-ai/hipEngine/commit/19a73018bb) used two groups
+  for 32 heads and two four-head groups for the eight-head indexer. Other
   geometries, BF16 caches, exact-arithmetic verification, and short/unsupported paths keep the
   strict flash or scalar kernels.
 - **FP8 decode with the strict rounding point.** Cache values are E4M3 decoded with the per-128
@@ -91,14 +105,15 @@ output slice with a second WMMA after the online-softmax update.
   split and partial score exchange. K and V share one LDS buffer staged in separate passes to fit
   58,752 bytes (16 waves per CU, 96 VGPR, no spills). Per-token V masking keeps inactive causal
   keys bitwise equivalent to the single-token owner. Dispatch sends dense `tokens >= 32` to this
-  owner; dense `< 32` and all sparse attention keep the single-token owner because each sparse
-  query has its own key list. A 2-token shared-LDS variant spilled 72 bytes and was slower, so it
+  owner. Among eligible prefill shapes, dense runs below 32 tokens and sparse runs
+  keep the single-token owner. Each sparse query has its own key list. Single-token
+  generation uses a [separate decode kernel](<./sparse-fp8-mqa-decode-key-groups.md>). A 2-token shared-LDS variant spilled 72 bytes and was slower, so it
   was replaced.
 
 ## Why it fits the hardware and the model
 
 On gfx1151, the FP8 cache halves trunk KV bytes, but prefill attention still needs enough matrix
-work to fill the GPU. Packing the 16 query heads into WMMA rows and splitting D256 across four
+work to fill the GPU. Packing each group of 16 query heads into WMMA rows and splitting D256 across four
 waves gives each wave a manageable register/LDS footprint while reusing decoded cache tiles
 across the head dimension. Keeping the strict BF16-rounding decode preserves the cache contract
 and makes the WMMA route a speed variant, not a new quantization scheme.
@@ -139,10 +154,11 @@ retrieval 16/16 both arms, top-1 agreement 0.9783 (diagnostic).
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/nemochonk.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/nemochonk_device.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/nemochonk.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/nemochonk_device.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-mqa-32-heads-XMpHQRsCFuYV.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-nemochonk-index-8-heads-VOrIWY6rTaaN.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/commit/19a73018bb>)
 
 ## Related techniques
 
+- [Paged FP8 sparse MQA decode with 1,024-key index groups](<./sparse-fp8-mqa-decode-key-groups.md>)
 - [FP8 E4M3 KV cache with per-head, per-tensor or block scaling](<../kv-cache/fp8-e4m3-kv-cache.md>)
 - [Keep Q in BF16 with an FP8 KV cache instead of quantizing Q to FP8](<./bf16-q-with-fp8-kv.md>)
 - [gfx11 WMMA causal flash prefill for 16Q/2KV/D256 with two-wave D256 split and LDS QK partial exchange](<./gfx1151-wmma-flash-prefill-16q2kv-d256.md>)

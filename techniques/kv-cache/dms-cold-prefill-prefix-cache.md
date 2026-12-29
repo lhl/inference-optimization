@@ -102,6 +102,9 @@ snapshots into the dense cache's 1 GiB limit.
 
 ## Results
 
+The measurements here concern compact DMS state. For ordinary paged prefix reuse, see
+[global KV pool and radix snapshots](<./global-arbitrary-page-kv-pool-generation-radix.md>).
+
 | Case | Result |
 | --- | --- |
 | Complete hits, gfx1151 Qwen3.8-27B Q4_K_M | INT8 lengths 127/256/300, sampled INT8 length 300 and greedy BF16 length 300 passed cache-off/fresh/cached comparisons; zero prefill chunks and zero streaming-pack calls on hits; zero tracked device allocations after close |

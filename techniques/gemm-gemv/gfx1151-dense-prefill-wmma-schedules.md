@@ -24,6 +24,8 @@ model_features:
   - W8A16 and BF16 dense prefill projections
   - single-request prefill chunks
 models:
+  - Qwen4-35B-A3B UD-Q4_K_XL
+  - Qwen3.8-27B Q4_K_M
   - Ornith-1.5-35B-A3B Q4_K_M (Qwen3.5-MoE family, gfx1151)
   - NemoChonk-Nano-95B-A7B-Preview (gfx1151)
 bottleneck: compute
@@ -48,6 +50,15 @@ projects:
     status: default
     date: 2026-12-19
     result: "gfx1151 NemoChonk 256x64 BF16 and W8 prefill tiles with uint4 staging and coalesced epilogue: 512 466.9 -> 457.7 ms (1096.6 -> 1118.5 tok/s, +2.0%), 1024 769.0 -> 753.7 ms (1331.7 -> 1358.5 tok/s, +2.0%), 4096 3214.8 -> 3162.3 ms (1274.1 -> 1295.3 tok/s, +1.6%); AR/MTP generated IDs identical; rejected 128x128 and 256x128 BF16 tiles were slower"
+  - project: hipengine
+    status: default
+    date: 2026-12-27
+    result: >-
+      gfx1151 source-F16 prefill route removed (Qwen3.8 logprobs: 579 tokens 5,528 -> 2,481 ms,
+      1,020 8,493 -> 3,244, 2,020 20,259 -> 7,516; sampled 2,019 22,304 -> 7,649). Whole-prompt
+      calls capped at 1,024 rows: 2,020 logprobs 7,516 -> 6,419 ms, sampled 7,649 -> 6,407; no
+      change at 580/1,020, MoE uncapped unchanged. Qwen4 F16 dense from 64 rows: 384 tokens
+      1,462 -> 1,691 tok/s, 500 1,567 -> 1,852; quality gate +0.0016 +/- 0.0041, retrieval 16/16.
 lineage:
   origin: Original to shisa-ai/hipEngine's gfx1151 dense prefill work; the Q5_K reuse schedule
     adapted the Loom Ornith projection to native BF16 WMMA, the Q6_K schedule mirrored Loom's
@@ -62,6 +73,9 @@ lineage:
     - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/quant/gguf_q6_k_t16_gemv.hip
     - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/linear/dense_gemv.hip
     - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/quant/w8a16_linear.hip
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-22-source-f16-prefill-removal-tH2uwYlh0h69.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-22-whole-prompt-row-cap-i5b5RVbvw7h3.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-35b-dense-f16-retest-4IvZDW6w8gu5.md
 ---
 
 ## What it does
@@ -142,7 +156,7 @@ IDs were identical before and after.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/quant/gguf_k_gemv.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/quant/gguf_q6_k_t16_gemv.hip>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/linear/dense_gemv.hip>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/quant/w8a16_linear.hip>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/quant/gguf_k_gemv.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/quant/gguf_q6_k_t16_gemv.hip>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/linear/dense_gemv.hip>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/quant/w8a16_linear.hip>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-22-source-f16-prefill-removal-tH2uwYlh0h69.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-22-whole-prompt-row-cap-i5b5RVbvw7h3.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-35b-dense-f16-retest-4IvZDW6w8gu5.md>)
 
 ## Related techniques
 

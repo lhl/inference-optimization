@@ -8,6 +8,7 @@ summary: Route only the shapes where a custom attention kernel measurably beats 
   (FA3, FA2) to it, using an exact shape predicate, and fall through to the library everywhere else,
   so a kernel tuned for decode cannot regress long-context batched verify or other shapes.
 hardware:
+  - Radeon 8060S (gfx1151)
   - H200 (sm_90a)
   - RTX 3090 (sm_86)
   - Radeon Pro W7900 (gfx1100)
@@ -46,6 +47,14 @@ projects:
     result: "W7900 gfx1100 Qwen3.5-35B-A3B PARO: forced AOTriton lost 3.5-16.7% at 32-256 prompt
       tokens and won +6.4%/+37.6%/+255.7% at 512/1024/4096; threshold 512 avoided short-prompt
       regressions and delivered +6.8% at 512/128 and +253.9% at 4096/128"
+  - project: hipengine
+    status: default
+    date: 2026-12-27
+    result: >-
+      gfx1151 Qwen3.8-27B Q4_K_M resumed prefill: pick AOTriton by attended context
+      (start + rows >= 512) instead of chunk rows. Best of 2-3 with LM head, 5,500 held; 8 rows 647 -> 271 ms, 64 rows 2,693 -> 307, 256 rows 9,802 -> 512; final-token
+      KL 1e-9 to 4.5e-4, top-1 30/30. A single short BF16 request below 512 uses slot-local WMMA
+      flash: 50 tokens 126.8 -> 123.6 ms, 250 269.4 -> 247.5, 490 478.3 -> 386.8.
 lineage:
   origin: PostTrainLLM's Open Kernel Challenge attention submission (public repo posttrainllm), which
     documents the narrow-dispatch rule; the same pattern appears in ScrashOff's OKC
@@ -63,6 +72,7 @@ lineage:
     - https://github.com/syv-ai/HyperQwen
     - https://github.com/shisa-ai/hipEngine
     - https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/PREFILL.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-prefill-short-chunk-attention-Oie49o0unDoO.md
 ---
 
 ## What it does
@@ -106,6 +116,11 @@ applies to a server: prompt kernels and decode kernels see different shapes, and
 baseline.
 
 ## Results
+
+A resumed prompt can have few new queries but thousands of keys. On gfx1151, 32 new
+rows after 5,500 cached tokens took 1,404 ms with the native path and 198 ms with
+AOTriton, including the output head. Final-token top-1 matched in 30/30 comparisons;
+KL ranged from 1e-9 to 4.5e-4. Tune on both query count and attended length.
 
 | Configuration (PostTrainLLM, H200 attention board) | Score |
 |---|---|
@@ -154,7 +169,7 @@ team noted that its own weak shapes were the same long-context verify class.
 - [PostTrainLLM/posttrainllm](<https://github.com/PostTrainLLM/posttrainllm>)
 - [ScrashOff/okc-muse-kernels](<https://github.com/ScrashOff/okc-muse-kernels>)
 - [syv-ai/HyperQwen](<https://github.com/syv-ai/HyperQwen>)
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/PREFILL.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/PREFILL.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-prefill-short-chunk-attention-Oie49o0unDoO.md>)
 
 ## Related techniques
 

@@ -11,6 +11,7 @@ summary: Engram (n-gram memory) rows depend only on token ids, so dsx's prefill 
   never waits; 8K prefill on 2x RTX 3090 went 918 -> 954 tok/s cold and 1,001 -> 1,016 warm on a
   repetitive prompt, 792 -> 866 and 919 -> 937 on a code prompt, with byte-identical logits.
 hardware:
+  - Radeon 8060S (gfx1151)
   - 2x RTX 3090 (sm_86)
   - i7-12700K
   - 128 GB DDR4-3200
@@ -27,6 +28,7 @@ model_features:
   - rows addressed by hashed token n-grams
   - per-layer n-gram embedding (PLE) table in Qwen-family models
 models:
+  - Hy4.1 Flash INT4
   - DeepSeek-V4.1-Flash-1017
   - DeepSeek-V4.1-Flash-1214
   - Qwen4-35B-A3B (Strata PLE variant)
@@ -58,6 +60,14 @@ projects:
     status: default
     date: 2026-12-14
     result: "Apple M5 Ultra (512 GiB), DeepSeek-V4.1-Flash-1214: 0.21 ms GPU Engram cost per decode step, 3,313.3 tok/s 4K cold prefill lossless and 3,139.6 tok/s 2K prefill --turbo, zero weight conversion"
+  - project: hipengine
+    status: default
+    date: 2026-12-27
+    result: >-
+      Hy4.1 process_madvise(WILLNEED) readahead before the 64-thread row copy: 4,096 rows for
+      one layer 593 -> 189 ms, four layers 1,953 -> 599 ms; whole 4,096-token prefill
+      1,056 -> 1,134-1,144 tok/s. Cached rows moved 34 -> 61 ms (the tradeoff). Row throughput
+      reached 147K rows/s in eight parts/thread at 32 threads versus 117K at 64.
 lineage:
   origin: Row dedup per chunk is original to dsx (project contributors, 2026-10-17). The chunk-start
     prefetch follows Project Maya's (Peasant Smith's) V4.1 prefill change, which gathers Engram rows
@@ -75,6 +85,7 @@ lineage:
     - https://x.com/peasantsmith/status/2113269229654769862
     - https://x.com/servasyy_ai/status/2113450585198641208
     - https://x.com/sorek_UK/status/2114857728401137737
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-engram-readahead-kkkzxcT69ldo.md
 ---
 
 ## What it does
@@ -119,6 +130,12 @@ gather per 8K chunk. Dedup pays because natural prompts repeat n-grams heavily: 
 distinct trigrams (38K distinct rows per layer), the dsx-source code prompt 5,753 (125K rows).
 
 ## Results
+
+On gfx1151, hipEngine asked the OS to read ahead before copying Engram rows with
+64 threads. With rows evicted first, one layer of a 4,096-token prompt took 189 ms
+instead of 593 ms. With the rows cached, that same helper-thread stage slowed from
+34 to 61 ms. Report both cache states: a cold-table improvement can add work to a
+warm request without changing the output rows.
 
 8K prefill on the test machine (`prefill-bench`, T16 v1 GGUF, one 8,192-token chunk, ctx 262,144, fixed placement, the
 2026-10-25 prefill profile flags; page cache dropped before each process; round 0 cold from NVMe, rounds 1-2 warm;
@@ -167,6 +184,7 @@ GPU Engram cost at `M = 1`, `3,313.3 tok/s` 4K lossless prefill).
 - [Post by @peasantsmith](<https://x.com/peasantsmith/status/2113269229654769862>)
 - [Post by @servasyy_ai](<https://x.com/servasyy_ai/status/2113450585198641208>)
 - [Post by @sorek_UK](<https://x.com/sorek_UK/status/2114857728401137737>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-engram-readahead-kkkzxcT69ldo.md>)
 
 ## Related techniques
 

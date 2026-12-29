@@ -8,6 +8,8 @@ summary: Stop drafting (or truncate the verify block) once the running product o
   probabilities, or the recent per-draft acceptance raised to the j-th power, falls below a
   threshold, so verify width follows how predictable the text is.
 hardware:
+  - Radeon RX 7900 XTX (gfx1100, 24 GB)
+  - Radeon 8060S (gfx1151)
   - 2x RTX 3090 (sm_86)
   - 8x V100-SXM2-32GB (sm_70), DGX-1 NVLink2
   - 8x H200 SXM (sm_90a)
@@ -19,6 +21,7 @@ model_features:
   - DSpark draft
   - DFlash2 block drafter
 models:
+  - Qwen3.8-27B Q4_K_M + DFlash2
   - Qwen4-35B-A3B
   - DeepSeek-V4.1-Flash-1017
   - Muse Spark Open 816B-A42B NVFP4 + DFlash2 drafter
@@ -50,6 +53,15 @@ projects:
     status: rejected
     date: 2026-11-13
     result: "4-user cycle 16.46 ms vs 15.89 ms maximum; 1-user gain 1.98% vs a 2% bar: killed"
+  - project: hipengine
+    status: default
+    date: 2026-12-27
+    result: >-
+      RX 7900 XTX Qwen4 UD-IQ3_XXS DFlash2 selector confidence plus verifier kernel
+      and replay changes, 1-7 drafts: verify 2/3/4/5/6/8 rows
+      16.0/12.7/13.8/18.5/18.9/20.6 -> 12.0/12.9/13.8/14.3/15.5/17.8 ms; decode
+      conversation/structured/prose 148/228/129 -> 176/366/130 tok/s at 8K and
+      150/362/134 at 262K; geometric mean 176 tok/s over 14 prompts.
 lineage:
   origin: "q4x's cumulative-probability cutoff and volta's p^j rule are original to those projects (no
     outside source cited; volta's was inspired by DeepSeek DeepInfer's confidence-scheduled
@@ -64,6 +76,8 @@ lineage:
     - https://arxiv.org/abs/2607.14647
     - https://github.com/deepseek-ai/DeepInfer/blob/main/doc/inference_deployment_qa.md
     - https://github.com/sgl-project/sglang/pull/46190
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-dflash2-verify-width-77b9PWuQNGPr.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-draft-confidence-width-91ABlvAL5Lvb.md
 ---
 
 ## What it does
@@ -111,6 +125,18 @@ DSpark's raw confidence head scores run overconfident (dsx had to calibrate them
 
 ## Results
 
+On Qwen3.8-27B Q4_K_M with DFlash2 (gfx1151), the drafter still produced a full block.
+Verification kept at least one proposal and stopped when cumulative selector confidence
+fell below 0.25. Across 18 prompts × 96 tokens × three alternating repeats, median rate
+rose from 28.74 to 30.08 tok/s with 54/54 matching greedy outputs. This differs from the
+Qwen4 test, which changed both verification width and the kernels used to verify.
+
+On Qwen4 the controller chose one to seven drafts to maximize expected committed
+tokens per unit of time. Selector probabilities above 0.99 corresponded to 0.99
+acceptance, while the 0.90–0.97 bin saw 0.89. Test every resulting shape: the fused
+read hung at seven **rows** when the runtime reported 14 resident blocks but only 12
+fit. The fix capped residency, not the number of rows.
+
 | Project | Setting | Measurement |
 |---|---|---|
 | volta, 8x V100, DeepSeek-V4.1-Flash DSpark, 64 sessions, greedy | adaptive k<=5, theta 0.35 | code 25.2 tok/s/session vs best fixed k 26.0; prose 17.6 vs best fixed 17.9 and 17.5 with no drafts; after tensor-core attention 27.2 / 18.2 |
@@ -144,6 +170,7 @@ prose, not that it beats the best fixed k for either.
 - [D-cut: Adaptive Verification Depth Pruning for Batched Speculative Decoding](<https://arxiv.org/abs/2607.14647>)
 - [deepseek-ai/DeepInfer](<https://github.com/deepseek-ai/DeepInfer/blob/main/doc/inference_deployment_qa.md>)
 - [\[Feat\] spec: confidence-scheduled compact verify for DFLASH](<https://github.com/sgl-project/sglang/pull/46190>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-dflash2-verify-width-77b9PWuQNGPr.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-draft-confidence-width-91ABlvAL5Lvb.md>)
 
 ## Related techniques
 

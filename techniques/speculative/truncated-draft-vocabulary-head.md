@@ -12,6 +12,7 @@ summary: Compute draft logits over only ~40-65K token ids instead of the full 24
   outside the list is a guaranteed rejection, which cost HyperQwen about 45% of Russian throughput
   with an English/Danish/code list.
 hardware:
+  - Radeon 8060S (gfx1151)
   - RTX 5090 (sm_120a)
   - RTX 3090 (sm_86)
   - 2x RTX 3090 (sm_86)
@@ -25,6 +26,8 @@ model_features:
   - small block drafter (DFlash2) whose head dominates its cost
   - BPE ids roughly frequency-ordered
 models:
+  - NemoChonk Flash 422B ternary with MTP sidecar
+  - NemoChonk Nano 95B-A7B
   - Qwen3.5-9B
   - Qwen3.8-27B
   - Qwen4-35B-A3B
@@ -90,12 +93,20 @@ projects:
     status: default
     date: 2026-12-17
     result: "Apple M5 Ultra (Metal 4.1), 262,144-vocab Tekken v15 Mistral-5-Flash-422B --turbo: 65,536-row QH4 shortlist beat 32,768-row shortlist (2.29-2.35 vs 2.19 tok/step, 84.4 vs 83.4 tok/s) despite reading +520 MB more per 5-step draft, because technical prose hits 262K BPE ranks 32K-65K ~4% of the time; always quantize shortlist head to QH4 even in Q8_0 mode (raw BF16 shortlist bug collapsed Q8 MTP to 1.00 tok/step)"
+  - project: hipengine
+    status: default
+    date: 2026-12-29
+    result: >-
+      Radeon 8060S, NemoChonk Flash: scoring the first 65,536 IDs plus one candidate
+      per later band of 32 raised decode from 12.17 to 13.05 tok/s versus a 4,096-ID
+      prefix. Full scoring accepted more drafts but ran at 12.69 tok/s. Same greedy IDs.
 lineage:
   origin: FR-Spec (frequency-ranked draft vocabulary, arXiv 2502.14856) for the idea; syv-ai/HyperQwen
     (maintainer mhenrichsen) for the 40,960-id calibrated MTP draft head on Qwen3.x, which q4x and
     qfnx reused. Strata's qwen4-opt fork also used a ~40.5K draft head for native MTP. pocket-engine
     applied a plain id prefix 'FR-Spec style' on its own.
   credit:
+    - shisa-ai/hipEngine contributors (banded draft head)
     - FR-Spec authors
     - syv-ai / mhenrichsen (HyperQwen)
     - "@oluwaphilemon1 (tweet that surfaced HyperQwen)"
@@ -103,6 +114,8 @@ lineage:
     - pocket-engine, q4x and qfnx agents
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-nemochonk-draft-prefix-Vq6FMCp4FPbd.md
+    - https://github.com/shisa-ai/hipEngine/commit/2dd4dbf49
     - https://arxiv.org/abs/2502.14856
     - https://github.com/syv-ai/HyperQwen
     - https://github.com/syv-ai/HyperQwen/blob/main/docs/optimizations.md
@@ -157,6 +170,24 @@ model emits in a given language and domain. The trick does not apply to the targ
 and pays little when the head is a small share of the drafter's cost.
 
 ## Results
+
+**Keep some coverage of rare IDs.** The [NemoChonk draft head](https://github.com/shisa-ai/hipEngine/commit/2dd4dbf49)
+scores a contiguous vocabulary prefix plus the ID the target scored highest on the
+previous token in each later band of 32. Unlike strict truncation, this can propose a
+token outside the prefix. On Flash, increasing the
+prefix from 4,096 to 65,536 covered 98.8% instead of 89.6% of correct drafts in a replay
+of 893 drafts. The live test rotated arms on six prompts, 128 outputs each, depth three,
+with the balanced power profile. Greedy tokens matched in all runs.
+
+| Flash draft vocabulary | Accepted per cycle | Decode (tok/s) |
+|---|---:|---:|
+| 4,096 + band candidates | 1.41 | 12.17 |
+| 65,536 + band candidates | 1.66 | 13.05 |
+| 131,072 + band candidates | 1.71 | 13.02 |
+| Full | 1.72 | 12.69 |
+
+On Nano the corresponding 4,096, 65,536 and full rates were 32.84, 34.90 and 32.05
+tok/s. Tune for time per committed token, not just acceptance.
 
 **pocket-engine** (Qwen3.5-9B, RTX 5090, 2026-10-13). After CUDA graphs, MTP steps still ran slower than plain
 decode, 13.5 ms against 11.2 ms, because the draft's full-vocabulary output layer read about 2 GB per step. The
@@ -228,6 +259,7 @@ graph chaining and index reuse, so measure draft time and acceptance separately.
 
 ## References
 
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-nemochonk-draft-prefix-Vq6FMCp4FPbd.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/commit/2dd4dbf49>)
 - [FR-Spec: Accelerating Large-Vocabulary Language Models via Frequency-Ranked Speculative Sampling](<https://arxiv.org/abs/2502.14856>)
 - [syv-ai/HyperQwen](<https://github.com/syv-ai/hyperqwen>) — [Citation 1](<https://github.com/syv-ai/HyperQwen>), [Citation 2](<https://github.com/syv-ai/HyperQwen/blob/main/docs/optimizations.md>)
 - [Draft vocabulary: the shipped 40,960-id list covers ~23% of the model's real output tokens (5-8% on Chinese prose) — MTP acceptance collapses to 1.06 tok/step](<https://github.com/syv-ai/HyperQwen/issues/196>)

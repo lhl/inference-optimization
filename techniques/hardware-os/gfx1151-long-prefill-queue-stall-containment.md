@@ -10,6 +10,8 @@ summary: On Radeon 8060S (gfx1151), a single-process 128K prefill can stop retir
   rather than eliminating it, so keep an explicit queue policy with process-level provenance, use
   the qualified per-layer host-drain or conservative kernel-isolation containment paths only as
   explicit slower options, and constrain published long-context rows while the stack bug is open.
+  A watchdog freed 83 of 83 reproduced stalls by remapping the process's compute queues,
+  but a later two-server hang persisted through 121 remaps.
 hardware:
   - Radeon 8060S (gfx1151)
 hardware_features:
@@ -23,6 +25,7 @@ models:
   - Qwen3.6-35B-A3B (Q4_K_M)
 bottleneck: other
 related:
+  - kfd-compute-queue-remap-stall-recovery
   - flight-recorder-intermittent-gpu-stall-localization
   - rocm-host-memory-reclaim-and-queue-pitfalls
   - gfx1151-unified-memory-gtt-setup-and-roof
@@ -38,6 +41,13 @@ projects:
       host-drain (prefill delta -1.79%/-0.24%/-0.86% at 512/4K/64K) and 12/12 no-drain via conservative
       device-kernel isolation at 306.825-307.683 tok/s; published GGUF rows retained through 64K
       while repeated-128K default row remained blocked"
+  - project: hipengine
+    status: default
+    date: 2026-12-24
+    result: "gfx1151 KFD queue-remap rescue: a watchdog thread remaps the process's compute
+      queues with AMDKFD_IOC_SET_CU_MASK without resubmitting the HIP call. It freed 83/83
+      reproduced stalls on the first attempt and kept a 600 s server run at 1,585 requests with
+      one rescue. This measures recovery, not the incidence of stalls under long prefill."
 lineage:
   origin: "hipEngine gfx1151 long-prefill stall campaign (ROCm/ROCm#6437), documented in
     docs/reference/DEBUG-GFX1151-STALL.md, docs/reference/BENCHMARK-HARNESS-NOTES.md and
@@ -50,6 +60,8 @@ lineage:
     - https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/DEBUG-GFX1151-STALL.md
     - https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/BENCHMARK-HARNESS-NOTES.md
     - https://github.com/ROCm/ROCm/issues/6437
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-queue-remap-IzGPpG8ItO9E.md
+    - https://github.com/shisa-ai/hipEngine/commit/a400b31e52
 ---
 
 ## What it does
@@ -152,21 +164,25 @@ claims, and use the containment path as an explicit operator choice.
   does not prove the untraced default is stable.
 - Upstream references describe the gfx11 queue-retirement class as still under development; check
   the issue and firmware/stack versions before revisiting the hazard or removing containment.
+- The [KFD queue-remap watchdog](<./kfd-compute-queue-remap-stall-recovery.md>) can
+  free a blocked call without resubmitting it. A later two-server hang persisted through
+  121 remaps. Keep monitoring progress and testing repeated long prefills.
 
 <!-- BEGIN GENERATED REFERENCES -->
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/DEBUG-GFX1151-STALL.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/BENCHMARK-HARNESS-NOTES.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/DEBUG-GFX1151-STALL.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/BENCHMARK-HARNESS-NOTES.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-stall-queue-remap-IzGPpG8ItO9E.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/commit/a400b31e52>)
 - [github.com/rocm/rocm/issues/6437](<https://github.com/ROCm/ROCm/issues/6437>)
 
 ## Related techniques
 
+- [Recover a stuck KFD compute queue by remapping the process's queues](<./kfd-compute-queue-remap-stall-recovery.md>)
 - [Same-stream fence-marker flight recorder and elimination matrix for intermittent GPU stalls](<../methodology/flight-recorder-intermittent-gpu-stall-localization.md>)
 - [ROCm host-memory and queue pitfalls for offload engines on consumer Radeons](<./rocm-host-memory-reclaim-and-queue-pitfalls.md>)
 - [Strix Halo GPU memory capacity and bandwidth limits](<./gfx1151-unified-memory-gtt-setup-and-roof.md>)
 - [Mechanical isolated-cache rocprof workflow with compiler-activity and cache-mutation guards](<../methodology/mechanical-isolated-cache-rocprof-workflow.md>)
 - [Per-architecture native build targets with compatibility keys](<./per-arch-native-build-targets.md>)
-- [Lower HSA_SCRATCH_SINGLE_LIMIT on homogeneous gfx1100 to release ROCr's per-process scratch reserve](<./gfx1100-rocr-scratch-reserve-threshold.md>)
+- [Lower HSA_SCRATCH_SINGLE_LIMIT on homogeneous gfx1100 to 16 MiB to release ROCr's per-process scratch reserve](<./gfx1100-rocr-scratch-reserve-threshold.md>)
 
 <!-- END GENERATED REFERENCES -->

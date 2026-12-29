@@ -11,6 +11,7 @@ summary: In a DFlash2 speculative loop, compute greedy verify argmax on device a
   On W7900 Muse Glimmer 1.5 the verify/injection staging chain raised median throughput from
   74.94 to 76.30 transitions/s with matching greedy IDs and tap bytes.
 hardware:
+  - Radeon 8060S (gfx1151)
   - Radeon Pro W7900 (gfx1100, 48 GB)
 hardware_features:
   - HIP graph verify with device-side argmax
@@ -24,6 +25,8 @@ model_features:
   - pending-root correction and bonus token handling
   - request-local prompt lookup fallback
 models:
+  - Qwen4-35B-A3B (provider comparison)
+  - Qwen3.8-27B Q4_K_M + z-lab DFlash2
   - Muse Glimmer 1.5 30B (UD-Q4_K_XL) + DFlash2 assistant
 bottleneck: latency/launch
 related:
@@ -39,18 +42,28 @@ projects:
     status: default
     date: 2026-12-20
     result: "W7900 gfx1100 Muse Glimmer 1.5 UD-Q4_K_XL + DFlash2, five prompts x 96 greedy tokens, three alternating runs: verify/injection staging chain median 74.94 -> 75.72 -> 76.20 -> 76.30 transitions/s; greedy IDs and tap bytes matched; live DFlash2 and replay tests passed (13 passed, one gfx1151 skip)"
+  - project: hipengine
+    status: default
+    date: 2026-12-23
+    result: >-
+      Qwen3.8 on gfx1151: moving tap projection and draft KV append to the device cut
+      append from 57 to 3.0 ms/cycle. A separate tap-decode comparison (three prompts,
+      48 tokens) improved from 19.12 to 25.00 tok/s.
 lineage:
   origin: Built in hipEngine's Muse Glimmer 1.5 DFlash2 provider to keep verification results and target tap handoff on device. The target verify graph computes greedy argmax in place, concatenates tap layers into the drafter's bounded injection buffer, and injects only the committed prefix; only verified proposals and the pending root are copied into bounded draft storage.
   credit:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/commit/ef177e7f2a
     - https://github.com/shisa-ai/hipEngine
     - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/muse_glimmer.py
     - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/muse_glimmer_dflash.py
     - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/muse_glimmer_dflash.py
     - https://github.com/shisa-ai/hipEngine/blob/main/tests/test_live_muse_glimmer_dflash2.py
     - https://github.com/shisa-ai/hipEngine/blob/main/benchmarks/EXPERIMENTS.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-22-dflash2-qwen38-provider-eNlqSlX3tiQE.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-gfx1100-default-drafter-In107R8E7ORx.md
 ---
 
 ## What it does
@@ -113,6 +126,27 @@ history.
 
 ## Results
 
+**Qwen3.8 provider comparison, gfx1151.** Ten prompts × 128 tokens, three rotating repeats:
+AR 12.35, MTP K3 27.93, DFlash2 30.61 tok/s. DFlash2/MTP by category: code 39.51/30.03,
+mixed 43.88/32.16, Japanese 23.31/24.21, English 21.26/24.98. This includes BF16 tap
+decoding and eight-row graph verification, so the provider difference cannot be attributed
+to append alone. See [draft quantization](<../quant-weights/quantized-draft-model.md>) and
+[prefix state](<../kv-cache/speculative-state-in-prefix-cache.md>) for separate changes.
+
+**Provider choice is workload-specific.** On W7900, replacing Qwen4's MTP head with
+DFlash2 changed release medians from 142.7 to 137.6 tok/s on UD-Q4_K_XL and from
+142.7 to 143.9 on UD-IQ3_XXS. hipEngine kept the head as default. This tests a different
+model and provider choice, not the tap implementation.
+
+**Check the serving route separately.** On gfx1151 the [Muse Glimmer server](https://github.com/shisa-ai/hipEngine/commit/ef177e7f2a)
+now recognizes a sidecar loaded automatically as well as one named explicitly. For
+one greedy text request at a time (200 outputs), enabling the available drafter moved
+code from 12.7 to 28.2 tok/s, prose from 12.9 to 18.2 and a tool call from 11.2 to 22.4,
+with matching text. These compare provider admission, not tap-copy kernels. Image
+requests were excluded. The change was not measured on gfx1100.
+
+**Muse Glimmer handoff, W7900.**
+
 W7900 (`gfx1100`), Muse Glimmer 1.5 UD-Q4_K_XL with DFlash2 assistant, five prompts x 96 greedy
 tokens, three alternating runs per arm:
 
@@ -145,14 +179,14 @@ greedy. The live DFlash2 and replay tests passed (13 passed, one `gfx1151` skip)
   [compacted-sliding-window-draft-kv-logical-start](<../kv-cache/compacted-sliding-window-draft-kv-logical-start.md>)).
 - **Lookup is opportunistic.** Require a complete lookup proposal before replacing the DFlash draft,
   and keep the lookup request-local; a partial or cross-request proposal can displace a good draft.
-- **Measurement scope.** Results are W7900 with Muse Glimmer 1.5; the `gfx1151` live test was
+- **Measurement scope.** For the Muse Glimmer test only, the `gfx1151` live test was
   skipped in this run.
 
 <!-- BEGIN GENERATED REFERENCES -->
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/muse_glimmer.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/muse_glimmer_dflash.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/muse_glimmer_dflash.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/main/tests/test_live_muse_glimmer_dflash2.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/main/benchmarks/EXPERIMENTS.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/commit/ef177e7f2a>), [Citation 2](<https://github.com/shisa-ai/hipEngine>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/muse_glimmer.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/muse_glimmer_dflash.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/muse_glimmer_dflash.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/main/tests/test_live_muse_glimmer_dflash2.py>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/main/benchmarks/EXPERIMENTS.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-22-dflash2-qwen38-provider-eNlqSlX3tiQE.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-gfx1100-default-drafter-In107R8E7ORx.md>)
 
 ## Related techniques
 

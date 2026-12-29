@@ -18,6 +18,8 @@ model_features:
   - Qwen4Exp / Qwen3.8-Flash-Next with reasoning budget and MTP sidecar
   - prompt-hint-only and hard thinking policies
 models:
+  - Qwen4-35B-A3B
+  - Qwen3.8-27B
   - Qwen4Exp / Qwen3.8-Flash-Next (UD-Q4_K_XL)
 bottleneck: quality
 related:
@@ -39,6 +41,13 @@ projects:
     date: 2026-10-17
     result: "The explicit MTP batcher had relaxed hard limits. Preserving the request policy
       restored the forced close and reasoning-token accounting."
+  - project: hipengine
+    status: default
+    date: 2026-12-22
+    result: >-
+      gfx1151 Flash-Next: a greedy request exhausted 8,192 tokens on reasoning and
+      returned no answer in 311 s. With a verifier enforcing the cap, reasoning closed
+      at 4,096 and the request answered in 172 s. No consistent below-cap speedup.
 lineage:
   origin: "Built in hipEngine after raw-argmax MTP was found inexact under host-sampler thinking
     controls and an explicit-MTP batcher relaxed hard policy during queueing."
@@ -46,6 +55,8 @@ lineage:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/commit/7e46c554fd
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-22-gfx1151-mtp-thinking-policy.json
     - https://github.com/shisa-ai/hipEngine
     - https://github.com/shisa-ai/hipEngine/blob/main/docs/API.md
     - https://github.com/shisa-ai/hipEngine/blob/main/scripts/qwen4exp_thinking_http_gate.py
@@ -59,8 +70,8 @@ tokens. Host-sampler thinking controls such as soft-close bias, EOS suppression 
 forcing change the target distribution, so running them inside raw-argmax speculation is inexact.
 This technique splits thinking policy into `hint` and `hard`: `hint` keeps reasoning hints in the
 prompt but relaxes host enforcement so the request remains raw-greedy-compatible, while `hard`
-keeps full enforcement and routes hard thinking requests to sampled or autoregressive decoding or
-returns a named capability error. The policy is request-owned and must survive queueing and
+keeps full enforcement. A capable verifier can enforce the controls before taking argmax;
+otherwise use a compatible sampled or autoregressive route or return a capability error. The policy is request-owned and must survive queueing and
 coalescing.
 
 ## How it works
@@ -70,6 +81,10 @@ coalescing.
   and `thinking_controls="prompt_hint_only"`. `hard` keeps the budget as a hard blocker for
   raw-argmax MTP: automatic selection may choose AR, while an explicit MTP request returns a named
   capability error such as `unsupported_sampling_k0` / `thinking_budget`.
+- **Check the loaded verifier.** The [automatic policy](https://github.com/shisa-ai/hipEngine/commit/7e46c554fd)
+  selects hard enforcement when the provider verifies `thinking_budget`, and a prompt
+  hint otherwise. A greedy budget-only request can use `processed_argmax`: apply the
+  control before selecting each target token. Explicit policies still take precedence.
 - **Let sampled MTP apply controls per row.** A request that actually samples through a sampled
   MTP route runs the phase machine, EOS suppression, soft-close bias and hard-close close sequence
   on each verified row's own state, queuing the close sequence from inside the cycle that reaches
@@ -96,6 +111,12 @@ reasoning lengths and counters for the same request.
 
 ## Results
 
+In the December test, enforcing a binding cap on Flash-Next left room for an answer.
+The 311 vs 172 s comparison changed the amount of generated text, not merely the speed
+of a model step. Below the cap the same tokens and drafts were accepted. Qwen3.8-27B
+with host enforcement instead lost 16–36% under hard limits, so its automatic choice
+remained a hint. The earlier HTTP checks below exercised a raw-argmax verifier.
+
 | Check | Result |
 | --- | --- |
 | Live HTTP qualification, gfx1151, Unsloth UD-Q4_K_XL, Q8_0 MTP sidecar, production, BF16 KV, 8,192 context, one slot, B3, `opt_in` + `hard` | 29/29 HTTP cases passed; seven configurations each ran blocking/SSE x AR/hard-MTP-request plus hint override; all seven AR/fallback ID pairs matched; all 14 blocking/SSE pairs matched reasoning text, content, finish details and usage; JSON parsed to requested object |
@@ -109,7 +130,8 @@ reasoning lengths and counters for the same request.
   through queueing and coalescing; otherwise a generic batcher can relax a hard request or a hard
   request can contaminate a hint batch.
 - **Hard policy is not a raw-MTP feature.** Keep the budget as a blocker for raw-argmax MTP and
-  route to sampled MTP or AR, or return a named capability error; never silently relax it.
+  use a capable processed verifier, sampled MTP or AR, or return a named capability
+  error; never silently relax it.
 - **Check close tokens and counters.** A weak verifier that only checks reasoning presence can
   miss an omitted close or wrong reasoning-token count; derive close IDs from the tokenizer and
   assert cap plus delimiter accounting.
@@ -120,7 +142,7 @@ reasoning lengths and counters for the same request.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/API.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/scripts/qwen4exp_thinking_http_gate.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/server/api.py>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/commit/7e46c554fd>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-22-gfx1151-mtp-thinking-policy.json>), [Citation 3](<https://github.com/shisa-ai/hipEngine>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/docs/API.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/main/scripts/qwen4exp_thinking_http_gate.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/server/api.py>)
 
 ## Related techniques
 

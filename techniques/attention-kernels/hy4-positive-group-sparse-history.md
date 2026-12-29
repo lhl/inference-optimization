@@ -6,8 +6,8 @@ secondary_categories:
   - low-level-gpu
   - model-specific
 summary: "Score completed four-token groups with a weighted sum of positive query-key dot products.
-  Keep the 511 highest-scoring groups plus the ungrouped tail. Prefill masks excluded tokens; decode
-  gathers the selected keys."
+  Keep the 511 highest-scoring groups plus the live tail. The original prefill masks excluded
+  tokens; the fused path consumes the selected groups directly."
 hardware:
   - Radeon 8060S (gfx1151, Strix Halo RDNA3.5 APU)
 hardware_features:
@@ -18,16 +18,18 @@ hardware_features:
   - compact gather
   - FP32 attention kernels with FP16 WMMA prefill operands
 models:
+  - Hy4.1 Flash INT4 (gfx1151)
   - Nace Hy4 Flash (Q4_K_M, gfx1151)
-  - Hy4 family with 4-token compressor groups and 16 attention heads / 128-dim keys
+  - Hy4 family with 4-token compressor groups and 16 index heads / 128-dim keys
 model_features:
   - grouped/compressed KV history; each completed group represents 4 tokens
-  - 16 query heads, 128-dim keys
-  - history up to 16,384 positions (4,096 groups)
+  - 16 index query heads, 128-dim index keys
+  - original bitonic sort up to 16,384 positions; Hy4.1 radix selection beyond that
   - top-511 groups = 2044 tokens plus live tail; selected token count is bounded independently of context length
   - queries attend to selected history plus local/recent tail
 bottleneck: compute
 related:
+  - one-pass-prefill-attention-selected-history
   - sparse-attention-tensor-core-prefill
   - latent-sparse-attention-clustered-buckets
   - qwen-sparse-attention-qsa
@@ -48,6 +50,16 @@ projects:
       generation and all 12 sparse layers; kept as production feature, but end-to-end delta is
       confounded with faster projections and device-side session work and is not isolated to
       sparse history
+  - project: hipengine
+    status: default
+    date: 2026-12-27
+    result: >-
+      gfx1151 Hy4.1 selected-history index and selection: rank with FP16 products and a radix
+      threshold, use a sampled lower bound beyond 4,096 groups, 1,024-group spans, and 128
+      tokens at a time beyond 65,536. A 512-token piece per layer at 16K/122K fell
+      0.86/5.36 -> 0.44/2.80 ms. Packing history once per chunk (2 MiB + 64 B/position scratch)
+      moved 4,096/32,768/131,072 prefill 1,013 -> 1,021 / 962 -> 965 / 856 -> 879 tok/s.
+      Direct selected rows from position 6,144 lifted 16,393-token prefill 318.6 -> 360.9 tok/s.
 lineage:
   origin: >-
     Original to hipEngine's gfx1151 Hy4 device session. The sparse-history kernels rank completed
@@ -58,9 +70,13 @@ lineage:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-history-scoring-KN6KxHtKQk3Z.md
     - https://github.com/shisa-ai/hipEngine
     - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/hy4_glue.hip
     - https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-history-index-I8tTtqECUpTB.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-history-selection-cvIy8SkyLHPF.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-history-per-chunk-xqKHGyMwpTBa.md
 ---
 
 ## What it does
@@ -74,8 +90,9 @@ of history keys per query.
 
 For a query at position `pos`, only groups fully completed before the query are candidates; the
 current or partial group is not scored. The selected token count is bounded by the 511-group budget
-plus the live tail and is independent of context length, up to the device path's 16,384-position
-(4,096-group) limit.
+plus the live tail and is independent of context length. The scoring work still grows
+with the history. The original bitonic implementation covers 4,096 groups; this is
+not a limit of the selection rule.
 
 ## How it works
 
@@ -113,12 +130,19 @@ to avoid dynamic-size shared-memory sort overhead.
 - **Prefill and decode share one selection contract.** A shared keep bitmap for prefill masking
   and compact gather for decode keeps the selected history identical across both paths and avoids
   gathering unselected keys during decode.
-- **Bounded history work fits a mobile APU.** Keeping 511 groups plus the live tail caps the
-  history work independently of context length, and the templated bitonic sort avoids dynamic
-  shared-memory sizing. The device path supports histories up to 16,384 positions; longer requests
-  use the host implementation.
+- **Bound the value pass, not the index scan.** Keeping 511 groups plus the live tail caps
+  the number of selected values. The original bitonic sort needed a host fallback beyond
+  16,384 positions. The later Hy4.1 indexer handles longer histories on the GPU.
 
 ## Results
+
+The later Hy4.1 indexer selects by threshold instead of sorting all groups. It reads
+one score row once through 4,096 groups. For longer histories, a sample supplies a
+lower bound for another pass; ties can force a full threshold search. This preserves
+the same group IDs, including tied cases. For 512 queries in one layer, scoring plus
+selection took 0.86 → 0.44 ms at 16,384 positions and 5.36 → 2.80 ms at 122,880.
+The [one-pass consumer](<./one-pass-prefill-attention-selected-history.md>) uses those
+groups in position order rather than score order.
 
 Measured on gfx1151 (Radeon 8060S), Nace Hy4 Flash Q4_K_M, greedy, FP32 cache, concurrency 1, no
 speculation, context 2304, depths 2048, 33 outputs, 3 repeats, execution-profile fast, same prompt
@@ -148,9 +172,9 @@ isolated to sparse history; selection, mask and gather were verified independent
 - **Greedy agreement is not complete.** The paths matched the first 30 of 33 greedy outputs and
   differed at output 31. This is not a bit-exact claim and does not replace a full model-quality or
   retrieval gate.
-- **The device path is bounded at 16,384 positions.** The sort supports 4,096 groups, so longer
-  requests fall back to the host implementation. Re-check quality and speed before extending the
-  device limit.
+- **Bound the selection workspace.** In Hy4.1, beyond 65,536 tokens the indexer scores
+  and selects 128 queries at a time in one reusable buffer. At 122,880 tokens, smaller
+  pieces of 64 and 32 queries took 2.89 and 3.54 ms per 512 queries versus 2.55 ms for 128.
 - **Sliding-history capacity matters.** Reserve enough sliding history for the first query before
   writing an entire prompt chunk; a window-sized ring can otherwise overwrite keys before that
   query reads them.
@@ -162,10 +186,11 @@ isolated to sparse history; selection, mask and gather were verified independent
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/hy4_glue.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-history-scoring-KN6KxHtKQk3Z.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/hy4_glue.hip>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-history-index-I8tTtqECUpTB.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-history-selection-cvIy8SkyLHPF.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-hy41-history-per-chunk-xqKHGyMwpTBa.md>)
 
 ## Related techniques
 
+- [One-pass FP16 prefill attention with local-memory queries and selected history](<./one-pass-prefill-attention-selected-history.md>)
 - [Tensor-core prefill attention over indexer-selected sparse KV rows](<./sparse-attention-tensor-core-prefill.md>)
 - [Latent Sparse Attention with clustered buckets in a learned index space](<./latent-sparse-attention-clustered-buckets.md>)
 - [Qwen Sparse Attention (QSA): pooled-key indexer plus split-KV attention over selected cells](<../model-specific/qwen-sparse-attention-qsa.md>)

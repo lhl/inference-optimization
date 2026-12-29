@@ -12,6 +12,7 @@ summary: A prefix-cache snapshot of a speculative engine must hold the drafter's
   tokens the speculative step wrote into KV, including a stop token and post-stop drafts; q4x does
   the first two, qfnx learned the third from a 'snapshot header position 8571 != 8540' failure.
 hardware:
+  - Radeon 8060S (gfx1151)
   - 2x RTX 3090 (sm_86)
   - GPU0 PCIe 4.0 x16
   - GPU1 PCIe 3.0 x4 via PCH
@@ -27,6 +28,8 @@ model_features:
   - hyper-connection streams (HC x4)
   - Gated DeltaNet recurrent state
 models:
+  - Qwen3.8-27B Q4_K_M with DFlash2
+  - NemoChonk Flash 422B (MTP memory estimate)
   - Qwen4-35B-A3B (q4x)
   - Qwen3.8-Flash-Next 177B (qfnx)
   - Muse Glimmer 1.5 30B + DFlash2 (hipEngine)
@@ -72,6 +75,12 @@ projects:
       with position; 520-token MTP prefill 2.343 -> 0.158 s reusing 512 tokens (14.8x) with identical
       greedy IDs/text, hidden_entries=1 and mtp_entries=1; tiny-fixture MTP forward tokens 520 -> 9;
       AR-only entries are skipped because they have no hidden prefix"
+  - project: hipengine
+    status: default
+    date: 2026-12-23
+    result: >-
+      Qwen3.8 DFlash2 prefix reuse: 5,783 tokens 16,223 -> 281 ms; 1,083 tokens after a reply
+      2,433 -> 254 ms. Cold overhead about 0.2 s, 181-211 MiB per copy, at most four copies.
 lineage:
   origin: "Original to the project's q4x and qfnx engines (Antigravity agent sessions for the project
     team, Dec 4-8 2026). No outside source is cited in the commits or the transcript. SGLang PR
@@ -91,6 +100,8 @@ lineage:
     - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/muse_glimmer_gguf.py
     - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/muse_glimmer_dflash.py
     - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/muse_glimmer_dflash.py
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-dflash2-prefix-reuse-Z06itvXz8T4Q.md
+    - https://github.com/shisa-ai/hipEngine/commit/193d31a9a5
 ---
 
 ## What it does
@@ -198,6 +209,15 @@ provider truncates both the session and the drafter to
 restore passes that start to the drafter and rejects a snapshot that does not cover the live sliding window. Older
 dense draft arrays load with `start = 0` and rows beyond the bounded capacity are skipped.
 
+### Retain the lag, not every hidden row
+
+On the newer [NemoChonk prompt path](https://github.com/shisa-ai/hipEngine/commit/193d31a9a5),
+the draft head consumes target rows as prefill progresses, one token behind. Keep the
+latest pass and its preceding row, and save the last row with the prefix. For Flash at
+256K tokens, the estimated live hidden-row buffer shrinks from 2.75 GiB to 44 MiB with
+4,096-token passes. These are calculated sizes, not measured process peaks. A drafter
+that needs arbitrary earlier rows cannot use this bound without recomputing them.
+
 ## Why it fits the hardware and the model
 
 Both engines run on two RTX 3090s with the prefix cache in host RAM, and the target state for a hybrid model is
@@ -212,6 +232,11 @@ The absorbed-token rule applies to any engine that commits a whole verify block 
 tokens. It is independent of the drafter type.
 
 ## Results
+
+For Qwen3.8 on gfx1151, DFlash2 snapshots include recurrent state and the drafter
+window. Restoring 5,783 tokens cut prefill from 16,223 to 281 ms, but a third chat
+sharing only 700 tokens improved from 16,124 to 13,862 ms. Weigh likely reuse against
+the copy cost on a cold request and the memory per retained snapshot.
 
 | Project | Change | Measured | Conditions |
 |---|---|---|---|
@@ -254,7 +279,7 @@ acceptance gain itself is unquantified.
 
 - [\[Feat\] spec/dflash: keep an all-sliding-window DFLASH draft's KV on the target's SWA slots](<https://github.com/sgl-project/sglang/pull/48785>)
 - [RadixArk/Qwen4-35B-A3B-Dflash2](<https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2>)
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/muse_glimmer_gguf.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/muse_glimmer_dflash.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/muse_glimmer_dflash.py>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/muse_glimmer_gguf.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/muse_glimmer_dflash.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/muse_glimmer_dflash.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-dflash2-prefix-reuse-Z06itvXz8T4Q.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/193d31a9a5>)
 
 ## Related techniques
 

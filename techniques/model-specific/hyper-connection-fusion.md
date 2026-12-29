@@ -12,6 +12,7 @@ summary: Fold hyper-connection glue (stream pre-mix, post-mix, combine, the next
   4.6 us), while fusions that only saved launches gave ~0 (dsx DSX_FUSE4) or ran slower on sm_86
   (qfnx's T=1 fused site).
 hardware:
+  - Radeon 8060S (gfx1151)
   - RTX 3090 (sm_86)
   - RTX 5090 (sm_120)
   - "2x RTX 3090 (the test machine: GPU0 PCIe 4.0 x16, GPU1 PCIe 3.0 x4)"
@@ -27,6 +28,7 @@ model_features:
   - Qwen-family low-rank hyper-connections (hc_count=4, hc_lowrank=256, down/inject/up projections,
     grouped norms, final mixer)
 models:
+  - Hy4.1 Flash INT4
   - DeepSeek-V4.1-Flash-1017
   - Qwen4-35B-A3B
   - Qwen3.8-Flash-Next
@@ -76,6 +78,15 @@ projects:
     date: 2026-12-08
     result: RTX 3090 hc+gdn T=1 graph 138.0 -> 145.6 us, hc down+inject 11.84 -> 15.88 us; dropped as
       slower on sm_86
+  - project: hipengine
+    status: default
+    date: 2026-12-27
+    result: >-
+      Hy4.1 hyper-connection gate: one token per workgroup with all four streams in registers
+      3.38 -> 2.79 ms; FP16 streams between gates moved 4,096-token prefill 1,121 -> 1,143 tok/s
+      and 16,384 1,094 -> 1,112 (NLL -0.0014 +/- 0.0014 vs FP32 streams); packed FP16 handoff
+      4,096 1,106 -> 1,122, 16,384 1,080 -> 1,094. Two to four tokens per HC workgroup was
+      slower and rejected.
 lineage:
   origin: "Mostly original to the project's engines (dsx's profile-driven fusion sweep, then q4x and
     qfnx). q4x's hc.cuh started from Strata/Xolotl's Qwen4 kernels, the planned persistent HC chain
@@ -94,6 +105,9 @@ lineage:
     - https://github.com/Niko1221/Strata
     - https://github.com/sfumato-ai/seppia
     - https://x.com/jmacftw/status/2129285403345567864
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-block-gate-soi3EJ.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-fp16-streams-nDL22G.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-packed-handoff-GOOyxh.md
 ---
 
 ## What it does
@@ -156,6 +170,12 @@ per-kernel time more than it saved in launches, inside a CUDA graph where launch
 
 ## Results
 
+Hy4.1 on gfx1151 kept the four residual streams of **one token** in registers per
+workgroup. Increasing that to two or four tokens was slower. Passing packed FP16
+between gates was a separate change: it avoids a round trip through FP32 storage but
+changes the rounding point. Its throughput comparison should not be added to the
+single-token gate timing as if both measured the same stage.
+
 | Project | Change | Conditions | Result |
 |---|---|---|---|
 | dsx | `hc_pre_norm` (and rope split) | RTX 3090 microbench, bit-identical | hc_pre+rmsnorm 6.25 -> 4.6 us (81 per token); rope 3.95 -> 1.97 us |
@@ -205,6 +225,7 @@ gain was established for that grid change.
 - [Niko1221/Strata](<https://github.com/Niko1221/Strata>)
 - [sfumato-ai/seppia](<https://github.com/sfumato-ai/seppia>)
 - [Post by @jmacftw](<https://x.com/jmacftw/status/2129285403345567864>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-block-gate-soi3EJ.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-fp16-streams-nDL22G.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-hy41-packed-handoff-GOOyxh.md>)
 
 ## Related techniques
 

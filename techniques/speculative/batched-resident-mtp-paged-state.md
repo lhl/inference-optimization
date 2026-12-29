@@ -18,7 +18,7 @@ hardware_features:
 model_features:
   - model-attached MTP draft head
   - 8 resident request slots
-  - explicit MTP serving (automatic promotion gated on serving evidence)
+  - explicit batched MTP; automatic drafting for a lone eligible greedy request
   - shared-prefix speculative requests
 models:
   - NemoChonk-Nano-95B-A7B-Preview (gfx1151)
@@ -35,11 +35,19 @@ projects:
   - project: hipengine
     status: default
     date: 2026-12-18
-    result: "gfx1151 NemoChonk real checkpoint, W8/FP8 default, 64-token prompts, 32 decode tokens, SubmitPollTextGenerator capacity 8: AR aggregate 26.99 / 41.28 / 62.74 / 81.26 tok/s at capacity 1/2/4/8; adaptive MTP (all drafts accepted) 53.07 / 73.17 / 90.21 / 96.71 tok/s; eight distinct prompts MTP 59.83 vs AR 74.34 tok/s with 179/213 drafts accepted (84.0%), so automatic MTP remains off; batched MTP matched AR IDs at every capacity and variable budget"
+    result: "gfx1151 NemoChonk real checkpoint, W8/FP8 default, 64-token prompts, 32 decode tokens, SubmitPollTextGenerator capacity 8: AR aggregate 26.99 / 41.28 / 62.74 / 81.26 tok/s at capacity 1/2/4/8; adaptive MTP (all drafts accepted) 53.07 / 73.17 / 90.21 / 96.71 tok/s; eight distinct prompts MTP 59.83 vs AR 74.34 tok/s with 179/213 drafts accepted (84.0%), so automatic MTP was off in this run; batched MTP matched AR IDs at every capacity and variable budget"
   - project: hipengine
     status: default
     date: 2026-12-18
     result: "gfx1151 NemoChonk 520-token prompt: AR prefix reuse 2.241 s fresh -> 0.139 s reusing 512 tokens (16.1x); MTP prefix reuse 2.343 -> 0.158 s (14.8x) with hidden rows and MTP KV pages restored, identical greedy IDs/text, prefilled 8 tokens, tiny-fixture MTP forward tokens 520 -> 9"
+  - project: hipengine
+    status: default
+    date: 2026-12-29
+    result: >-
+      gfx1151 NemoChonk Nano: automatically draft a lone eligible greedy request, then
+      switch to the plain batch when another arrives. Across 45 serial tasks at low
+      reasoning, elapsed time fell from 1,107 to 979 s with identical text. At width two,
+      explicit drafting lost to plain decoding (32.5 vs 43.1 tok/s).
 lineage:
   origin: Original to shisa-ai/hipEngine's NemoChonk gfx1151 serving work; it combines a paged
     KVLiveSpans target/draft store, per-slot MTP state, batched draft/verify scheduling, and
@@ -52,6 +60,7 @@ lineage:
     - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/nemochonk_device.py
     - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/nemochonk.py
     - https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK.md
+    - https://github.com/shisa-ai/hipEngine/commit/f9189fa8fb
 ---
 
 ## What it does
@@ -81,8 +90,9 @@ the root token.
   shared target prefill, lets the drafter be primed from restored hidden rows, and advances MTP
   prefill incrementally over only the suffix. AR-only entries are skipped by speculative rows
   because they have no hidden prefix.
-- **Capacity and policy.** Automatic MTP promotion stays off because distinct prompts at width 8
-  can make MTP trail AR; explicit MTP is admitted up to eight rows. Counters and observability
+- **Capacity and policy.** Explicit MTP is admitted up to eight rows. The [automatic policy](https://github.com/shisa-ai/hipEngine/commit/f9189fa8fb)
+  on gfx1151 drafts only a lone eligible greedy request. If another request arrives, finish
+  the first in the plain batch instead of admitting more speculative rows. Counters
   report `hidden_entries` and `mtp_entries` so route use is verified rather than inferred.
 
 ## Why it fits the hardware and the model
@@ -92,10 +102,14 @@ radix pages let concurrent rows reuse a common prefix without duplicating pages,
 MTP state keeps batched draft/verify independent. Retaining hidden rows and MTP KV pages matters
 for speculative serving because re-prefilling the drafter over a shared 512-token prefix costs
 more than the suffix itself; the 14.8x reuse reduction came from removing that repeated work.
-The negative distinct-prompt result is part of the design: automatic promotion waits for serving
-evidence rather than assuming all-accepted capacity throughput generalizes.
+All-accepted throughput is a capacity test. Real prompts can raise rejection costs enough
+that even a two-row speculative batch loses to ordinary autoregressive decoding.
 
 ## Results
+
+In the December 29 Nano comparison, 40 of 45 serial tasks ran faster and five slower
+(by at most 9%). With two or three simultaneous requests, automatic mode matched plain
+decode at 43 and 47 tok/s. The earlier capacity measurements below exercise explicit MTP.
 
 | Measurement (gfx1151, NemoChonk real checkpoint, capacity 8) | Result |
 |---|---:|
@@ -128,7 +142,7 @@ MTP, stateful session prefix reuse and `/v1/models` reporting the batched MTP de
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/nemochonk_device.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/nemochonk.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/nemochonk_device.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/generation/nemochonk.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/docs/model-cards/MODEL-NEMOCHONK.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/commit/f9189fa8fb>)
 
 ## Related techniques
 

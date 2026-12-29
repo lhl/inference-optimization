@@ -19,6 +19,7 @@ model_features:
   - MTP/NextN speculative chain verification
   - PARO W4 and dense GGUF targets
 models:
+  - NemoChonk Nano 95B-A7B
   - Qwen3.6-35B-A3B PARO
   - Qwen3.6-27B Q4_K_M
 bottleneck: VRAM capacity
@@ -38,6 +39,13 @@ projects:
     status: default
     date: 2026-08-05
     result: "W7900 exact dense Qwen3.6-27B verify: pointer-table snapshot collapsed 96 pre-verify state copies to one launch; folding immutable capture into Conv/GDN producers removed the final seven snapshot launches and 635,437,056 peak bytes, saved 1.593 ms in the direct family, and reduced 10-prompt/24-output (docs natural25) target-verify wall by 0.140%/0.296%/0.506% at B1/B2/B3 (speed +0.14/+0.30/+0.51%)"
+  - project: hipengine
+    status: default
+    date: 2026-12-26
+    result: >-
+      W7900 NemoChonk Nano, MTP depth 1: one launch restored every layer's recurrent
+      state instead of 62 buffer copies. Six prompts, 129 outputs, second pass, one mode
+      per process: 8.823 -> 8.692 and 8.615 ms/token. Identical token IDs.
 lineage:
   origin: hipEngine's shared completed-checkpoint journal and producer-folded rollback snapshot; both units keep the exact accepted-state semantics while eliminating redundant copies of data that is append-only or already available in a producer.
   credit:
@@ -47,6 +55,7 @@ lineage:
     - https://github.com/shisa-ai/hipEngine
     - https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/SHARED-SPECULATIVE-OPTIMIZATION.md
     - https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/NATIVE_SPEC_CYCLE.md
+    - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-batched-rollback-3YJ2XCuwQFqO.md
 ---
 
 ## What it does
@@ -68,6 +77,10 @@ Speculative verification advances recurrent, conv, hidden and KV state through a
 Hybrid GDN layers have mutable recurrent/conv state that cannot be truncated like attention KV, so some rollback snapshot is necessary. But the live KV prefix is append-only and can be hidden by metadata, and the pre-verify recurrent state is already read/written by the Conv/GDN producers. Removing those redundant bytes and launches cuts both copy bandwidth and graph node count without changing model math. On gfx1151 the 4K synchronized host backup window fell by more than half; on W7900 the producer-folded snapshot reduced peak bytes by 635 MB.
 
 ## Results
+
+In the NemoChonk run the saving came from batching the **restore** after rejection.
+This reduces submissions even if the amount of state restored stays the same. The
+small timing difference is from six prompts, not a general bound on rollback cost.
 
 | Measurement | Before | After | Change |
 | --- | ---: | ---: | --- |
@@ -93,7 +106,7 @@ All 21 PARO paired cases preserved IDs and acceptance, with 294 timing calls val
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/SHARED-SPECULATIVE-OPTIMIZATION.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/NATIVE_SPEC_CYCLE.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/SHARED-SPECULATIVE-OPTIMIZATION.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/reference/NATIVE_SPEC_CYCLE.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-batched-rollback-3YJ2XCuwQFqO.md>)
 
 ## Related techniques
 
