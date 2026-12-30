@@ -9,6 +9,8 @@ summary: Run a context-lookup drafter (point-mass drafts copied from the request
   replacing good model drafts; HyperQwen got 260 -> 381 tok/s on verbatim copying, Muse serving
   found it worth about 1% and left it out.
 hardware:
+  - Radeon 8060S (gfx1151)
+  - Radeon Pro W7900 (gfx1100)
   - RTX 3090 (sm_86)
   - 2x RTX 3090 (230-250 W caps)
   - NVIDIA GeForce RTX 5090 (sm_120a)
@@ -22,6 +24,10 @@ model_features:
   - block drafter with a fixed window (DFlash2 2, 048 tokens)
   - native MTP head
 models:
+  - NemoChonk Nano 95B-A7B
+  - Qwen3.6-35B-A3B UD-Q4_K_M
+  - Muse-Glimmer-1.5-30B UD-Q4_K_XL
+  - Laguna S 2.1 Q4_K_M
   - Qwen3.8-27B (W4A16 AutoRound and AWQ)
   - Qwen3.8-27B-Twin-Turbo-709
   - Qwen4-35B-A3B
@@ -39,6 +45,7 @@ related:
   - cuda-graphs-per-verify-width
   - exact-speculative-rejection-sampling
   - hashed-gumbel-noise-exact-verify
+  - shared-verify-rows-across-requests
 projects:
   - project: other:hyperqwen
     status: default
@@ -62,6 +69,14 @@ projects:
     status: default
     date: 2026-12-20
     result: "NVIDIA GeForce RTX 5090 (sm_120a, CUDA 13.5, Qwen4-35B-A3B NVFP4, --weights fp8 --lm-head fp8 --kv fp8 --mtp --mtp-adaptive): T1-gated 3-tier PromptLookup (7 -> 15 -> 31, 0 extra GPU draft steps) lifted 684-tok Rust code edit from 1,267.6 -> 2,220.3 tok/s (1.75x, 6.20 -> 17.60 tok/round, 41 -> 15 rounds, 235/237 = 99.2% lookup accept, 100% bit-identical output tokens); on a 57-tok novel math/code prompt with repeating LaTeX fractions, 6-round cooldown bounded overhead to 945.9 -> 918.3 tok/s (-2.9%, 2 false hits 2/14, 100% bit-identical; NVFP4-dense 1,119.5 -> 1,097.3 tok/s, -2.0%). Published Qwen4 NVFP4-dense workload ladder reaches 1,963.2 tok/s refactor, 2,781.3 tok/s code edit, and 2,828.3 tok/s proofread (24.33 tok/round, 100% lookup accept)."
+  - project: hipengine
+    status: default
+    date: 2026-12-29
+    result: >-
+      Radeon 8060S, one request: after 24 matching tokens, copy up to seven without running
+      the drafter. File edits rose from 79.0 to 124.2 tok/s on NemoChonk Nano and 84.3 to
+      106.5 on Qwen3.6-35B-A3B. With DFlash2 on Qwen3.8-27B, edits and changed JSON became
+      slower.
 lineage:
   origin: Prompt Lookup Decoding (Apoorv Saxena) supplies the drafter; the fusion with a block
     drafter, the NSTRONG/AGREE rule and the copy-only long block are HyperQwen's (syv-ai).
@@ -86,6 +101,14 @@ lineage:
     - https://github.com/hxyulin/siphon-engine
     - https://github.com/snowflakedb/ArcticInference
     - https://github.com/syv-ai/HyperQwen
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/reference/DRAFTING.md
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-copied-drafts-L3zN9ulzz7mD.md
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen-copied-drafts-7KjeVIcDaIyw.md
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4exp-copied-drafts-k7Rw2mXc9QeT.md
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-muse-copies-full-block-h2Vt6QzRf4Kc.md
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-laguna-27b-dflash-copies-z6Bf2XsLp9Hu.md
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-laguna-copy-RrjObdFyCT4D.md
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md
 ---
 
 ## What it does
@@ -167,6 +190,40 @@ shared n-gram corpus.
 | Siphon (`SIPHON_PROMPT_LOOKUP=1` vs `0` A/B) | same RTX 5090 setup, 57-tok novel math/code prompt with repeating LaTeX `\frac{1}{...}` (251+ gen tok, 100% bit-identical) | FP8-dense: 945.9 -> 918.3 tok/s (-2.9%, 2 false hits `2/14`, then cooled down); NVFP4-dense: 1,119.5 -> 1,097.3 tok/s (-2.0%, 2 false hits `4/14`) |
 | Siphon (published Qwen4 ladder) | 1x RTX 5090, Qwen4-35B-A3B (`--weights nvfp4 --lm-head nvfp4 --kv fp8 --mtp --mtp-adaptive`) | 741.8 novel prose / 928.7 novel code / 1,423.5 JSON extract / 1,963.2 refactor (12.59 tok/rd, 88.3% lookup) / 2,781.3 code edit (21.62 tok/rd, 100%) / **2,828.3 proofread (24.33 tok/rd, 100%)** |
 
+### hipEngine's shared copy rule
+
+hipEngine uses [one rule](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/reference/DRAFTING.md) for its MTP and DFlash
+drafters. After 24 matching tokens it copies up to seven tokens, or 15 on Glimmer, and does
+not run the drafter. After a shorter match it copies at most four, and an MTP head must agree
+with the first when its prediction is available. On NemoChonk Nano, copies after long matches
+were fully correct in 81 of 83 checks. Shorter matches averaged 2.7 correct tokens of seven.
+
+The drafter then reads the accepted tokens in one pass, using the target's hidden rows from
+that check. Using its own hidden rows, or rows from an older check, lowered later acceptance.
+
+Decode rates in tok/s on a Radeon 8060S, one greedy request, before → after:
+
+| Model and drafter | Quote | Code with type hints | File edit | JSON with changes |
+|---|---:|---:|---:|---:|
+| [NemoChonk Nano, MTP](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-copied-drafts-L3zN9ulzz7mD.md) | 69.5 → 84.6 | 80.7 → 124.0 | 79.0 → 124.2 | 73.1 → 73.4 |
+| [Qwen3.8-27B, MTP](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen-copied-drafts-7KjeVIcDaIyw.md) | 34.2 → 53.5 | 43.8 → 58.8 | 45.5 → 47.1 | 40.9 → 41.2 |
+| [Qwen3.6-35B-A3B, MTP](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen-copied-drafts-7KjeVIcDaIyw.md) | 61.5 → 76.1 | 75.3 → 115.9 | 84.3 → 106.5 | 70.3 → 74.3 |
+| [Qwen4-35B, MTP](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4exp-copied-drafts-k7Rw2mXc9QeT.md) | 121.6 → 142.8 | 101.2 → 134.3 | 127.3 → 157.2 | 112.2 → 127.9 |
+| [Glimmer 1.5, DFlash2](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-muse-copies-full-block-h2Vt6QzRf4Kc.md) | 71.9 → 80.6 | 64.1 → 81.0 | 64.2 → 81.0 | 71.9 → 83.8 |
+| [Qwen3.8-27B, DFlash2](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-laguna-27b-dflash-copies-z6Bf2XsLp9Hu.md) | 52.0 → 57.5 | 58.7 → 65.4 | 57.9 → 56.8 | 55.1 → 51.7 |
+
+The Qwen4 baseline already copied up to four tokens, but its draft layer read each one first.
+Where new text was tested, its speed stayed within 1%.
+
+Two tests showed little or no gain:
+
+- **Laguna S 2.1 with DFlash.** A [separate copy prototype](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-laguna-copy-RrjObdFyCT4D.md)
+  took 103.453 s on 26 prompts against 104.409 s for DFlash alone. Plain decoding took
+  72.728 s. Most of the saving came from four prompts that repeat code.
+- **Glimmer on a W7900.** Limiting short matches to four tokens replaced longer drafts, and
+  [42 requests took 43.915 s instead of 43.818](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md#integrate-the-shared-draft-policy).
+  hipEngine lets a short match fill the depth it had already planned to check there.
+
 ## Tradeoffs and pitfalls
 
 - **Slots and context.** HyperQwen's `DFLASH_TOKENS=15` mode serves 4 request slots instead of 8 and 56K context
@@ -218,6 +275,7 @@ shared n-gram corpus.
 - [hxyulin/siphon-engine](<https://github.com/hxyulin/siphon-engine>)
 - [snowflakedb/ArcticInference](<https://github.com/snowflakedb/ArcticInference>)
 - [syv-ai/HyperQwen](<https://github.com/syv-ai/HyperQwen>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/reference/DRAFTING.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-copied-drafts-L3zN9ulzz7mD.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen-copied-drafts-7KjeVIcDaIyw.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4exp-copied-drafts-k7Rw2mXc9QeT.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-muse-copies-full-block-h2Vt6QzRf4Kc.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-laguna-27b-dflash-copies-z6Bf2XsLp9Hu.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-laguna-copy-RrjObdFyCT4D.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md>)
 
 ## Related techniques
 
@@ -232,5 +290,6 @@ shared n-gram corpus.
 - [CUDA graphs per speculative verify width (dual-GPU decode + verify)](<../launch-fusion/cuda-graphs-per-verify-width.md>)
 - [Exact speculative sampling (min(1,p/q) accept, residual resample)](<../sampling/exact-speculative-rejection-sampling.md>)
 - [Exact sampled verification via shared hashed Gumbel noise](<../sampling/hashed-gumbel-noise-exact-verify.md>)
+- [Allocating one draft check across several requests](<./shared-verify-rows-across-requests.md>)
 
 <!-- END GENERATED REFERENCES -->

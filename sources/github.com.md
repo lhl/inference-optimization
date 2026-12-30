@@ -1895,6 +1895,18 @@ sources:
     description: "Bare-metal Blackwell (sm_120 / sm_103a) inference stacks & custom SASS kernels for
       frontier MoE models: DeepSeek-V4.1, GLM-5.3 EXL3, Kimi-K3.1 Hybrid, Qwen4 1M, Ripple,
       Inkling-2"
+  - url: https://github.com/kazuho/citri-museglimmer15-rx7900xtx
+    title: kazuho/citri-museglimmer15-rx7900xtx
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/kazuho/citri-museglimmer15-rx7900xtx
+    description: "Inference engine for Muse Glimmer 1.5, optimized for AMD RX 7900 XTX and XT"
+  - url: https://github.com/kazuho/citri-museglimmer15-rx7900xtx/blob/0fba51e8126c7398ae5e3ded122c99764e31600a/src/compact.c
+    title: kazuho/citri-museglimmer15-rx7900xtx
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/kazuho/citri-museglimmer15-rx7900xtx
+    description: "Inference engine for Muse Glimmer 1.5, optimized for AMD RX 7900 XTX and XT"
   - url: https://github.com/keell0renz/muse-open-kernel-challenge
     title: keell0renz/muse-open-kernel-challenge
     kind: repository
@@ -3827,6 +3839,318 @@ sources:
     metadata_url: https://github.com/shisa-ai/hipEngine
     description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
   - url: https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/tests/test_unit_nemochonk.py
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-dflash2-27b-common-vocabulary-Tz6kWq9RbX3f.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-dflash2-common-vocabulary-m4TqZ8wKcR2y.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-gemma4-copies-and-confidence-m5Xr3KpWb8Yd.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-base-aux-qzEM0MIRAC5c.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-calibrated-EYRVLxNmmmwu.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-coeff-wg26-CzwOQojta0yn.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-coeff-wg8-6PnPXFQxbZDI.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-compact-matrix-febwdpKlOdrP.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-exact20-1kWXGJMIp60T.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-fp16-product-vZ636xGyPZ1U.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-gate-int8-w1-XLqP4EIdSsVQ.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-gate-int8-w8-lDKtJZtlVAth.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8-tIe1moLDlWn4.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8tree-pcbWUqlIiJO0.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-norm-int8-fP2h1u24F60a.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-prefixattn-RxKYJ2DiUIRz.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-producer-handoff-sSSulQ2iB3TE.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-product-reader-NaOaUBsi5DGJ.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-silu-int8-1hAuU1SbBcH2.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-swiglu-stats-WebASWRL1twF.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-swiglu-tiles-YINpgdFQxfYC.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-wide-6mVnRbwOroVn.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-laguna-27b-dflash-copies-z6Bf2XsLp9Hu.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-laguna-copy-RrjObdFyCT4D.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-muse-copies-full-block-h2Vt6QzRf4Kc.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-copied-drafts-L3zN9ulzz7mD.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-draft-probability-WZ4PjTwUvRZZ.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-unasked-drafts-w8Jd5TnGq3Ra.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen-copied-drafts-7KjeVIcDaIyw.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4-dflash2-gfx1151-t4Lq9WcVx2Ns.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4-drafter-crossover-Hn2vC8sYpD4m.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4exp-copied-drafts-k7Rw2mXc9QeT.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4exp-draft-confidence-p3Hn8vZs5LyB.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-ternary-shared-expert-reads-4emIC3HH27bH.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-27b-dflash2-against-mtp-1-to-8-requests-5zPfphSkPmKk.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-glimmer-draft-prefix-6CqpHbD6q9Wu.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-glimmer-live-skip-OahGH29WIAxH.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-glimmer-pages-prior-ZYk1dXJyCfWi.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-glimmer-select-device-mpzydUm6z9fq.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-glimmer-select-host-WIzZRdH5q10Z.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-glimmer-shared-private4-H1qr3198cU9t.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-nemochonk-two-unasked-drafts-served-HZMG3ujCARsq.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-qwen4-check-of-several-requests-YxLReCVYCHXg.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-qwen4-full-check-MAXsFF8YTtC0.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-qwen4-requests-draft-in-shared-cycles-Y6T0irYlWCB6.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-qwen4-who-drafts-beside-others-959R2cuYA9OQ.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/reference/DRAFTING.md
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/generation/qwen4_exp_request_drafts.py
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/kernels/hip_gfx1100/quant/gguf_q4_k_uniform.h
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/quant/gguf_q4_k_uniform.py
+    title: shisa-ai/hipEngine
+    kind: repository
+    title_status: verified
+    metadata_url: https://github.com/shisa-ai/hipEngine
+    description: "Torch-free ROCm-native LLM inference engine for AMD gfx1100/gfx1151 GPUs with retained PM4 graph submission, Generation-2 serving, compact DMS KV, and speculative decoding"
+  - url: https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/speculative/draft_policy.py
     title: shisa-ai/hipEngine
     kind: repository
     title_status: verified

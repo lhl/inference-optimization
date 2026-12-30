@@ -10,6 +10,7 @@ summary: Quantize decode activations for the GPU and CPU expert kernels to symme
   integer dot products need one rescale per 256-wide weight super-block; the decode-path KL (0.369)
   matched prefill (0.373).
 hardware:
+  - Radeon Pro W7900 (gfx1100)
   - RTX 3090 (sm_86)
   - i7-12700K AVX-VNNI
 hardware_features:
@@ -20,6 +21,7 @@ model_features:
   - expert width 2304
   - hidden 5120
 models:
+  - Muse-Glimmer-1.5-30B UD-Q4_K_XL
   - DeepSeek-V4.1-Flash-1017
 bottleneck: memory bandwidth
 related:
@@ -28,12 +30,23 @@ related:
   - hadamard-128-expert-rotation
   - emulate-reference-precision-without-native-format
   - teacher-logit-kl-quality-gate
+  - lossless-uniform-q4k-compact-layout
+  - token-tree-verification
+  - producer-epilogue-activation-quant
 projects:
   - project: dsx
     status: default
     date: 2026-10-21
     result: "8x1024-token KL vs FP8 reference: decode path 0.369, prefill path 0.373 (2-bit expert
       build); no measurable cost from the coarser scale"
+  - project: hipengine
+    status: opt-in
+    date: 2026-12-30
+    result: >-
+      W7900 Glimmer 1.5 draft verification: INT8 groups of 256 with shared sums cut a 16-row
+      round from 102.20 to 53.46 ms. Loss changed by +0.00132 nats/token against exact
+      verification with 16/16 retrieval, but only 6 of 12 early outputs matched plain greedy
+      decoding.
 lineage:
   origin: Q8-style per-block int8 activation quantization comes from llama.cpp's q8_1/q8_K activation
     formats (general knowledge); the 256-value block matching k-quant super-blocks and the finding
@@ -44,7 +57,11 @@ lineage:
     - Claude (dsx sessions and the engine-floor audit sub-agent)
     - ggml / llama.cpp (block-quantized activations)
   confidence: medium
-  source_urls: []
+  source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8-tIe1moLDlWn4.md
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/kernels/hip_gfx1100/quant/gguf_q4_k_uniform.h
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md
+    - https://github.com/kazuho/citri-museglimmer15-rx7900xtx
 ---
 
 ## What it does
@@ -96,6 +113,34 @@ f16 activations into the expert GEMMs, scored 0.373. The audit concluded the coa
 measurable". The same audit put the overall engine floor at about 0.05 KL (from the AMD build's 0.049), so the
 0.37 is mostly the 2-bit expert weights, not activation rounding.
 
+### INT8 verification on a W7900
+
+hipEngine uses the same 256-value groups to check up to 16 draft rows on Glimmer 1.5. For
+Q4_K matrices with one scale and minimum per block, it stores [INT8 codes, one sum and one
+scale](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/kernels/hip_gfx1100/quant/gguf_q4_k_uniform.h) per group. The integer matrix unit computes
+`sum(q * x)`, then the kernel applies `scale * sum(q * x) - minimum * sum(x)`. All output
+columns reuse the same sum.
+
+| Test | Exact verifier | INT8 verifier |
+|---|---:|---:|
+| [Time per round, 15 drafts](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8-tIe1moLDlWn4.md) | 102.20 ms | 53.46 ms |
+| Decode, four 512-token prompts, each at its own depth | 72.07 tok/s | 93.95 tok/s |
+| Outputs matching plain greedy decoding | 12 of 12 | 6 of 12 |
+
+The first integrated version used a chain of drafts and [lost on ten held-out prompts](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md#single-layout-verifier),
+taking 67.850 s against 64.012 s. Later versions made it faster by replacing the chain with a
+[draft tree](<../speculative/token-tree-verification.md>) and using a
+[compact weight layout](<../quant-weights/lossless-uniform-q4k-compact-layout.md>). At the
+latest revision, [42 requests took 43.796 s with INT8 and 91.028 s with exact verification](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md#recheck-the-merged-glimmer-baseline).
+
+The compact version scored +0.00132 nats/token against exact verification over 10,335 gold
+tokens and answered all 16 retrieval questions. It is still opt-in because it can change the
+text.
+
+[Citri](https://github.com/kazuho/citri-museglimmer15-rx7900xtx) uses one scale per token
+instead of one per 256 values. On 39 requests of equal length it was slightly faster, at 41.887 s and
+145.19 tok/s against 42.356 s and 141.38 for hipEngine. The engines generated different text.
+
 ## Tradeoffs and pitfalls
 
 - The comparison is decode vs prefill paths, not a controlled A/B of 256 vs 32 on the same path; it shows the
@@ -110,6 +155,11 @@ measurable". The same audit put the overall engine floor at about 0.05 KL (from 
 
 <!-- BEGIN GENERATED REFERENCES -->
 
+## References
+
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8-tIe1moLDlWn4.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/kernels/hip_gfx1100/quant/gguf_q4_k_uniform.h>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md>)
+- [kazuho/citri-museglimmer15-rx7900xtx](<https://github.com/kazuho/citri-museglimmer15-rx7900xtx>)
+
 ## Related techniques
 
 - [dp4a INT8 expert GEMV kernels with staged q8 activations](<../moe/dp4a-int8-expert-kernels.md>)
@@ -117,5 +167,8 @@ measurable". The same audit put the overall engine floor at about 0.05 KL (from 
 - [128-block Hadamard rotation of routed experts with online activation rotation](<../quant-weights/hadamard-128-expert-rotation.md>)
 - [Emulating the reference model's FP8/bf16 rounding on GPUs that lack the format](<./emulate-reference-precision-without-native-format.md>)
 - [Teacher-logit KL / top-1 / PPL quality gate against stored top-k teacher log-probs](<../methodology/teacher-logit-kl-quality-gate.md>)
+- [Lossless compact Q4_K layout for matrices with uniform block factors](<../quant-weights/lossless-uniform-q4k-compact-layout.md>)
+- [Token-tree verification over drafter top-k (DDTree)](<../speculative/token-tree-verification.md>)
+- [Producer kernels emit the next GEMV's quantized activations](<../launch-fusion/producer-epilogue-activation-quant.md>)
 
 <!-- END GENERATED REFERENCES -->

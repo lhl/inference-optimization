@@ -14,6 +14,7 @@ summary: On 3x AMD Instinct MI50 the drafter's payoff is decided before any widt
   policy lost 0.85 and 2.54 ms per token in prose; a forced 16-row window lost 18.1%. The block drafter
   at three drafts is the only configuration that pays, and prefilling it is free (+0.07 to +0.23%).
 hardware:
+  - Radeon 8060S (gfx1151)
   - 3x AMD Instinct MI50 (gfx906, wave64, 32 GB VRAM)
   - host with 256 GB RAM, RAM disk for the active pack, NVMe for the pack
   - PCIe host-to-device copies, no peer-to-peer
@@ -27,6 +28,8 @@ model_features:
   - MTP head available in a second engine
   - greedy serving at temperature 0, top_p 1
 models:
+  - Qwen4-35B-A3B UD-Q4_K_XL
+  - Qwen3.8-27B Q4_K_M
   - GLM-5.3-Flash (IQ2_S tier)
 bottleneck: latency
 related:
@@ -39,6 +42,7 @@ related:
   - two-rows-per-wave-drafter-body-gemv
   - pipeline-parallel-layer-split
   - trajectory-gate-bit-exact-ab-comparison
+  - shared-verify-rows-across-requests
 projects:
   - project: other:project-maya
     status: rejected
@@ -113,6 +117,20 @@ projects:
       measured 74.7% (61.7 prose_de to 84.5 refactor) and 18.95-26.03 ms per token, a 37% span; Q8 moved
       the result by -1.7%; MTP reached 93.4% acceptance but 24.46 ms per token at 1.93 tokens per step,
       54.5 t/s at best; Q8 against Q4 ranged +5.6% (agent_loop) to -2.5% (prose_en)"
+  - project: hipengine
+    status: default
+    date: 2026-12-29
+    result: >-
+      Radeon 8060S Qwen4-35B, one request: DFlash2 94.0 tok/s against 84.3 for the MTP head
+      over nine prompts. DFlash2 was slower for answers about documents of 3,000 tokens or
+      more.
+  - project: hipengine
+    status: rejected
+    date: 2026-12-30
+    result: >-
+      Radeon 8060S Qwen3.8-27B: DFlash2 as the default. It averaged 1.08, 1.06, 1.03 and
+      0.89 times the MTP head's speed at 1, 2, 4 and 8 requests and requires loading a
+      second model.
 lineage:
   origin: This entry is the project's own measurement chain on three MI50 cards. It exists because the
     drafter on this rig was first improved by adding accuracy - a heavier block drafter, more verified
@@ -125,6 +143,9 @@ lineage:
   confidence: high
   source_urls:
     - https://github.com/mw00/project-maya
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4-dflash2-gfx1151-t4Lq9WcVx2Ns.md
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4-drafter-crossover-Hn2vC8sYpD4m.md
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-27b-dflash2-against-mtp-1-to-8-requests-5zPfphSkPmKk.md
 ---
 
 ## What it does
@@ -256,6 +277,43 @@ lose on wall time when the answer is short relative to the prompt.
 
 ## Results
 
+### MTP or DFlash2 on a Radeon 8060S
+
+hipEngine compared the two drafters on two Qwen models. The better choice depended on the
+model, the text and the number of requests.
+
+**Qwen4-35B, one request.** On [nine prompts × 160 tokens](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4-dflash2-gfx1151-t4Lq9WcVx2Ns.md), DFlash2 ran
+at 94.0 tok/s and the MTP head at 84.3. DFlash2 was slightly slower on story text (58.6 vs 60.6).
+A [second test](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4-drafter-crossover-Hn2vC8sYpD4m.md) put four tasks behind documents of increasing length:
+
+| Document tokens | All tasks, MTP → DFlash2 (tok/s) | Answers about the document |
+|---:|---:|---:|
+| 0 | 66.8 → 74.7 | — |
+| 1,000 | 70.9 → 74.2 | 74.7 → 77.6 |
+| 2,000 | 66.9 → 72.0 | 67.0 → 71.5 |
+| 3,000 | 71.2 → 76.2 | 75.7 → 74.9 |
+| 4,000 | 67.2 → 68.0 | 68.1 → 63.3 |
+| 8,000 | 67.8 → 67.7 | 72.1 → 64.3 |
+
+DFlash2 sees only the last 2,048 tokens, so it lost on questions about longer documents. It
+stayed 5–15% faster on unrelated code and story tasks. hipEngine uses DFlash2 by default for
+this model.
+
+**Qwen3.8-27B, several requests.** hipEngine kept the MTP head as the default. DFlash2 is a
+second model to load and was not faster at every request count.
+
+| Requests | [DFlash2 speed relative to MTP](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-27b-dflash2-against-mtp-1-to-8-requests-5zPfphSkPmKk.md) |
+|---:|---:|
+| 1 | 1.08× |
+| 2 | 1.06× |
+| 4 | 1.03× |
+| 8 | 0.89× |
+
+These are geometric means over short questions, long prompts and code edits. Code edits
+favored DFlash2 most, by 1.22–1.33× at four requests.
+
+### Three MI50 cards
+
 | project | variant | conditions | result |
 |---|---|---|---|
 | maya | heavier 16-row drafter | 8 domains x 3 runs, 200 tokens, T=0 | 31.11 vs 20.77 ms/token at 85.7% vs 75.4% acceptance (+49.8%) |
@@ -305,6 +363,7 @@ lose on wall time when the answer is short relative to the prompt.
 ## References
 
 - [mw00/project-maya](<https://github.com/mw00/project-maya>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4-dflash2-gfx1151-t4Lq9WcVx2Ns.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4-drafter-crossover-Hn2vC8sYpD4m.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-27b-dflash2-against-mtp-1-to-8-requests-5zPfphSkPmKk.md>)
 
 ## Related techniques
 
@@ -317,5 +376,6 @@ lose on wall time when the answer is short relative to the prompt.
 - [Two weight rows per wave in a small-batch drafter-body GEMV, dispatched per quant format](<../gemm-gemv/two-rows-per-wave-drafter-body-gemv.md>)
 - [Pipeline-parallel layer split across GPUs (PP2, contiguous layer blocks)](<../multi-gpu/pipeline-parallel-layer-split.md>)
 - [Trajectory gate (compare only A/B arms that produced the same answer text)](<../methodology/trajectory-gate-bit-exact-ab-comparison.md>)
+- [Allocating one draft check across several requests](<./shared-verify-rows-across-requests.md>)
 
 <!-- END GENERATED REFERENCES -->

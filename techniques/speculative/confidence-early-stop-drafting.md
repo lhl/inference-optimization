@@ -8,6 +8,7 @@ summary: Stop drafting (or truncate the verify block) once the running product o
   probabilities, or the recent per-draft acceptance raised to the j-th power, falls below a
   threshold, so verify width follows how predictable the text is.
 hardware:
+  - Radeon 8060S (gfx1151)
   - Radeon RX 7900 XTX (gfx1100, 24 GB)
   - Radeon 8060S (gfx1151)
   - 2x RTX 3090 (sm_86)
@@ -21,6 +22,9 @@ model_features:
   - DSpark draft
   - DFlash2 block drafter
 models:
+  - NemoChonk Flash 422B-A24B
+  - NemoChonk Nano 95B-A7B
+  - Gemma 4 26B-A4B UD-Q4_K_XL
   - Qwen3.8-27B Q4_K_M + DFlash2
   - Qwen4-35B-A3B
   - DeepSeek-V4.1-Flash-1017
@@ -33,6 +37,7 @@ related:
   - speculation-on-off-governor
   - native-mtp-chained-self-speculation
   - verify-window-by-batch-size
+  - shared-verify-rows-across-requests
 projects:
   - project: q4x
     status: default
@@ -62,6 +67,14 @@ projects:
       for conversation, 228 to 366 for structured output and 129 to 130 for prose.
       At 262,144 tokens the rates were 150, 362 and 134 tok/s respectively. The
       comparison included a fused kernel that hipEngine subsequently removed.
+  - project: hipengine
+    status: default
+    date: 2026-12-29
+    result: >-
+      Radeon 8060S, one request: MTP depth from cumulative draft probability instead of a
+      fixed depth. NemoChonk Flash 24.99 -> 26.32 tok/s, Nano 59.74 -> 62.77, Qwen4-35B 68.5
+      -> 74.7, Qwen3.8-Flash-Next 40.8 -> 44.0 and Gemma 4 67.5 -> 73.0. Some code and math
+      prompts slowed down.
 lineage:
   origin: "q4x's cumulative-probability cutoff and volta's p^j rule are original to those projects (no
     outside source cited; volta's was inspired by DeepSeek DeepInfer's confidence-scheduled
@@ -80,6 +93,9 @@ lineage:
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-draft-confidence-width-91ABlvAL5Lvb.md
     - https://github.com/shisa-ai/hipEngine/commit/38a8072fc7
     - https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-draft-probability-WZ4PjTwUvRZZ.md
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4exp-draft-confidence-p3Hn8vZs5LyB.md
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-gemma4-copies-and-confidence-m5Xr3KpWb8Yd.md
 ---
 
 ## What it does
@@ -153,6 +169,34 @@ against another process. hipEngine [removed the fused read](https://github.com/s
 and [extended the separate residual kernel](https://github.com/shisa-ai/hipEngine/commit/38a8072fc7)
 to eight rows. The table describes the earlier experiment.
 
+### MTP depth from draft probability
+
+hipEngine uses one rule for the MTP heads of these five models on a Radeon 8060S. It keeps drafting while
+the product of the head's probabilities is at least the first threshold, up to five drafts.
+A draft that takes the product below the second threshold is not checked. All tests used
+greedy decoding with one request.
+
+| Model | Thresholds | Test | Fixed depth (tok/s) | Probability rule (tok/s) |
+|---|---|---|---:|---:|
+| [NemoChonk Flash](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-draft-probability-WZ4PjTwUvRZZ.md) | 0.5 / 0.3 | 12 prompts × 256 | 24.99 (3 drafts) | 26.32 |
+| NemoChonk Nano | 0.5 / 0.3 | 6 × 128 | 59.74 (3) | 62.77 |
+| [Qwen4-35B](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4exp-draft-confidence-p3Hn8vZs5LyB.md) | 0.6 / 0.4 | 6 × 160, not used for tuning | 68.5 (4) | 74.7 |
+| Qwen3.8-Flash-Next | 0.6 / 0.4 | same 6 × 160 | 40.8 (4) | 44.0 |
+| [Gemma 4 26B-A4B](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-gemma4-copies-and-confidence-m5Xr3KpWb8Yd.md) | 0.7 / 0.5 | 9 × 144 | 67.5 (4) | 73.0 |
+
+On Qwen4-35B and Gemma, prose gained most. Gemma's story prompt rose from 44.9 to 57.2 tok/s. Some
+predictable text slowed down: Flash arithmetic fell from 30.66 to 29.82, Gemma's Rust
+prompt from 85.8 to 83.0, and Qwen4-35B math from 102.1 to 95.9 in a separate final run.
+
+The probability tracked acceptance on Flash. Over 2,974 drafts, those below 0.2 were right
+11% of the time and those above 0.97 were right 97% of the time. NemoChonk's greedy tokens
+matched in every run. Qwen4's could differ because each check width rounds differently.
+
+Qwen4 estimates the probability from the best score in each vocabulary block, which the
+argmax already computes. This needs no second pass and slightly overestimates the result.
+
+### Earlier measurements
+
 | Project | Setting | Measurement |
 |---|---|---|
 | volta, 8x V100, DeepSeek-V4.1-Flash DSpark, 64 sessions, greedy | adaptive k<=5, theta 0.35 | code 25.2 tok/s/session vs best fixed k 26.0; prose 17.6 vs best fixed 17.9 and 17.5 with no drafts; after tensor-core attention 27.2 / 18.2 |
@@ -186,7 +230,7 @@ prose, not that it beats the best fixed k for either.
 - [D-cut: Adaptive Verification Depth Pruning for Batched Speculative Decoding](<https://arxiv.org/abs/2607.14647>)
 - [deepseek-ai/DeepInfer](<https://github.com/deepseek-ai/DeepInfer/blob/main/doc/inference_deployment_qa.md>)
 - [\[Feat\] spec: confidence-scheduled compact verify for DFLASH](<https://github.com/sgl-project/sglang/pull/46190>)
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-dflash2-verify-width-77b9PWuQNGPr.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-draft-confidence-width-91ABlvAL5Lvb.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/commit/38a8072fc7>), [Citation 4](<https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-dflash2-verify-width-77b9PWuQNGPr.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-draft-confidence-width-91ABlvAL5Lvb.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/commit/38a8072fc7>), [Citation 4](<https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-draft-probability-WZ4PjTwUvRZZ.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4exp-draft-confidence-p3Hn8vZs5LyB.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-gemma4-copies-and-confidence-m5Xr3KpWb8Yd.md>)
 
 ## Related techniques
 
@@ -196,5 +240,6 @@ prose, not that it beats the best fixed k for either.
 - [Measured speculation governor (on/off by cost and acceptance)](<./speculation-on-off-governor.md>)
 - [Native MTP-layer self-speculation chained for multiple drafts](<./native-mtp-chained-self-speculation.md>)
 - [Verify block width chosen by running batch size](<./verify-window-by-batch-size.md>)
+- [Allocating one draft check across several requests](<./shared-verify-rows-across-requests.md>)
 
 <!-- END GENERATED REFERENCES -->

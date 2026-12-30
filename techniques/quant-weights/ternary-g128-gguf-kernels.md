@@ -59,6 +59,14 @@ projects:
       rows 17.0 -> 35.6 TFLOP/s in the ablation harness and scratch 272 -> 0 bytes.
       Separate tests favored BF16 expansion for dense products from 1,024 rows and
       sorted tiles of up to 128 rows for routed experts.
+  - project: hipengine
+    status: default
+    date: 2026-12-29
+    result: >-
+      Radeon 8060S NemoChonk Flash: rows of one draft check that use the same expert share
+      its weight reads. An eight-row check fell from 128.1 to 115.9 ms and new text rose
+      from 26.92 to 27.86 tok/s, bit-identical. This replaces the rejected December 24 test
+      across separate requests.
 lineage:
   origin: >-
     hipEngine tuned NemoChonk Flash ternary GGUF products for gfx1151. The
@@ -85,6 +93,7 @@ lineage:
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-shared-experts-gBz39c4t6aGc.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-expert-tile256-K0rNeA99YWkw.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-expert-split-kernels-2hHxhpbW0lr4.md
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-ternary-shared-expert-reads-4emIC3HH27bH.md
 ---
 
 ## What it does
@@ -163,15 +172,36 @@ reports 439.7 / 522.8 / 627.6 tok/s prefill at 512 / 1,024 / 4,096 tokens and 16
 decode after 512 tokens at `f38178a37`. Its 15.4 tok/s decode after 4,096 tokens came
 from a different revision (`a40b4ce4c`). These are end-to-end measurements.
 
+### Shared expert reads in draft checks
+
+Neighbouring tokens of one text choose the same expert more often than separate requests do:
+34–40% of uses repeat across four rows and 46–53% across eight. On a Radeon 8060S,
+[one kernel handles one or two uses](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-ternary-shared-expert-reads-4emIC3HH27bH.md)
+and a second handles runs of three and four from a compact list. Results are bit-identical
+to separate jobs.
+
+| Rows in the check | Separate jobs (ms) | Shared reads (ms) |
+|---:|---:|---:|
+| 2 | 70.4 | 68.4 |
+| 4 | 85.6 | 81.8 |
+| 6 | 107.7 | 99.8 |
+| 8 | 128.1 | 115.9 |
+
+Replies of 160 tokens rose from 26.92 to 27.86 tok/s on new text and 33.24 to 34.26 on
+copied text. All six prompts were faster.
+
 ## Tradeoffs and pitfalls
 
 - **Uniform tiles hid a regression.** Specializing by tile size raised up-projection
   throughput from 21.6 to 32.2 TFLOP/s on uniform 80-row tiles but ran 3% slower on
   checkpoint routes, where 69% of routes fell in 97–128-row tiles. A separate 256-row
   tile test ran about 5% slower.
-- **Grouping repeated experts was slower.** At eight requests, 24% of expert uses repeated.
-  Computing up to eight uses per job took 76.8 ms per step versus 66.6 ms for separate jobs,
-  despite bit-identical results.
+- **Grouping experts across requests was slower.** At eight requests, 24% of expert uses
+  repeated. One kernel for up to eight uses took 76.8 ms per step versus 66.6 ms for separate
+  jobs, despite bit-identical results. Sharing within one request's draft check does pay; see
+  the results above.
+- **Empty launches cost time.** Running separate kernels for one, two and four uses over
+  all jobs gave only half the gain, because each empty launch cost 7–15 µs.
 - **The two prefill paths round differently.** One quantizes activations to int8; the other
   expands weights to BF16.
 
@@ -179,7 +209,7 @@ from a different revision (`a40b4ce4c`). These are end-to-end measurements.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/ternary_g128.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/quant/gguf_ternary.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK-FLASH.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-decode-rows-per-wave-cGZV8G2i7FXw.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-panel-scratch-9Q8W88e8EXgh.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-bf16-expand-PEsaIrPXrkI9.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-expert-tile128-IPpyCGlrj0ne.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-dense-rows-per-wave-yXBY0wynD2BU.md>), [Citation 11](<https://github.com/shisa-ai/hipEngine/commit/64f8221443>), [Citation 12](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-group-loads-lptHKl0w0ZC0.md>), [Citation 13](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-dense-rows-JUXxxEDI1eAR.md>), [Citation 14](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-shared-experts-gBz39c4t6aGc.md>), [Citation 15](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-expert-tile256-K0rNeA99YWkw.md>), [Citation 16](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-expert-split-kernels-2hHxhpbW0lr4.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/kernels/hip_gfx1151/ternary_g128.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/quant/gguf_ternary.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK-FLASH.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-decode-rows-per-wave-cGZV8G2i7FXw.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-panel-scratch-9Q8W88e8EXgh.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-bf16-expand-PEsaIrPXrkI9.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-expert-tile128-IPpyCGlrj0ne.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-dense-rows-per-wave-yXBY0wynD2BU.md>), [Citation 11](<https://github.com/shisa-ai/hipEngine/commit/64f8221443>), [Citation 12](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-group-loads-lptHKl0w0ZC0.md>), [Citation 13](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-dense-rows-JUXxxEDI1eAR.md>), [Citation 14](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-shared-experts-gBz39c4t6aGc.md>), [Citation 15](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-expert-tile256-K0rNeA99YWkw.md>), [Citation 16](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-24-ternary-expert-split-kernels-2hHxhpbW0lr4.md>), [Citation 17](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-ternary-shared-expert-reads-4emIC3HH27bH.md>)
 
 ## Related techniques
 

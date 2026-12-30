@@ -42,6 +42,7 @@ related:
   - multi-token-gemv-weight-reuse
   - fast-load-time-weight-repack
   - gguf-native-block-decoders
+  - lossless-uniform-q4k-compact-layout
 projects:
   - project: hipengine
     status: default
@@ -304,5 +305,6 @@ not T16 alone; they show the retained production point built on the T16 resident
 - [Multi-token GEMV that reads each weight once for all verify tokens](<../gemm-gemv/multi-token-gemv-weight-reuse.md>)
 - [Fast load-time weight packing/repack (batched tiles, cached permutations, LUT bit ops)](<../serving-system/fast-load-time-weight-repack.md>)
 - [Native GGUF block-format serving with per-format decoders](<../serving-system/gguf-native-block-decoders.md>)
+- [Lossless compact Q4_K layout for matrices with uniform block factors](<./lossless-uniform-q4k-compact-layout.md>)
 
 <!-- END GENERATED REFERENCES -->

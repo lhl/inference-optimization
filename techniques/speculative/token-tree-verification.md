@@ -12,6 +12,7 @@ summary: Build a best-first tree of likely draft branches from a block drafter's
   tree for lone requests (Form A) raised the official score from next5l's 2.679x to 2.739x, while
   every attempt to extend trees to 2+ requests was killed.
 hardware:
+  - Radeon Pro W7900 (gfx1100)
   - 8x H200 SXM (sm_90a), NVLink node
   - RTX 5090 (sm_120) for kernel microbenchmarks
 hardware_features:
@@ -23,6 +24,7 @@ model_features:
   - two-pool KV layout (16 full-attention + 46 sliding-window layers)
   - drafter consumes target hidden-state taps
 models:
+  - Muse-Glimmer-1.5-30B UD-Q4_K_XL + DFlash2 Q4_K_M
   - Muse Spark Open 816B-A42B NVFP4 + Muse-Spark-Open-DFlash2 drafter
 bottleneck: latency/launch
 related:
@@ -35,6 +37,8 @@ related:
   - reanchor-drafts-from-rejected-rows
   - vectorized-long-block-accept-kernel
   - drafter-only-changes-under-greedy-verify
+  - coarse-block-int8-activation-quant
+  - muse-glimmer-shared-row-wmma-decode-verify
 projects:
   - project: muse-serving
     status: default
@@ -43,6 +47,20 @@ projects:
       local walls -12.30% / -2.44% / -1.22% / -0.51% at 1 / 4 / 16 / 32 users; judge 1-user check
       241.9 tok/s/user at acceptance 4.20; tree16 at 2-4 requests, Form A2, A1 tree8 and a fixed
       8-node tree all killed
+  - project: hipengine
+    status: default
+    date: 2026-12-29
+    result: >-
+      W7900 Glimmer 1.5, exact verification: calibrated trees of up to seven drafts cut ten
+      held-out prompts × three from 68.196 to 64.999 s, with output matching greedy
+      decoding.
+  - project: hipengine
+    status: opt-in
+    date: 2026-12-29
+    result: >-
+      W7900 Glimmer 1.5, INT8 `fast` verification: a 15-draft tree instead of a chain cut 42
+      requests from 91.327 to 77.794 s and 1,476 to 1,212 rounds. INT8 verification can
+      change the text.
 lineage:
   origin: "Tree verification of speculative drafts is old (SpecInfer, Medusa, EAGLE trees in SGLang
     with topk>1). For block drafters like DFlash: DDTree (Liran Ringel et al., arXiv 2604.12989, MIT
@@ -73,6 +91,9 @@ lineage:
     - https://github.com/sgl-project/sglang/pull/31069
     - https://github.com/sgl-project/sglang/pull/36196
     - https://www.lmsys.org/blog/2026-11-05-muse-spark-open-ultrafast
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-calibrated-EYRVLxNmmmwu.md
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8tree-pcbWUqlIiJO0.md
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-wide-6mVnRbwOroVn.md
 ---
 
 ## What it does
@@ -162,6 +183,25 @@ verify at about +2% geomean (2.68 -> 2.73x) and Graft-style tail filling at +0.5
 An earlier branch had already built a tree path (`dflash_tree_verify_widths`, 8- and 16-node trees behind a fused
 tree-attention kernel); that is the branch the review found dormant (see pitfalls).
 
+### Glimmer 1.5 on one W7900
+
+hipEngine tested trees with the DFlash2 drafter, one request at a time and 129 greedy outputs
+per prompt. The held-out set had ten prompts, each run three times.
+
+| Verifier | Comparison | Rounds | Total time (s) |
+|---|---|---:|---:|
+| Exact, held-out | adaptive chain → [calibrated tree, up to seven drafts](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-calibrated-EYRVLxNmmmwu.md) | 1,383 → 1,254 | 68.196 → 64.999 |
+| INT8, all 14 prompts | 15-draft chain → [15-draft tree](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8tree-pcbWUqlIiJO0.md) | 1,476 → 1,212 | 91.327 → 77.794 |
+
+The best tree size depended on the verifier. With [exact verification](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-wide-6mVnRbwOroVn.md),
+a 16-row tree raised time per round from 51.12 to 97.36 ms and cut decode from 71.03 to 50.08
+tok/s. The INT8 verifier shares one weight read across all 16 rows, so the larger tree paid.
+
+Trees with the exact verifier matched plain greedy output. The INT8 verifier can change the
+text, so hipEngine uses it only in the opt-in `fast` profile. The INT8 tree matched the INT8
+chain on all 42 outputs. Calibration fitted acceptance on four prompts and helped eight of the
+ten held-out prompts; SQL copying and a rate-limiter prompt became slower.
+
 ## Tradeoffs and pitfalls
 
 - **"Damaged" answers can be the model's choice.** An early `<|eot|>` failed the output gate (3 of 1,248 answers at
@@ -203,6 +243,7 @@ tree-attention kernel); that is the branch the review found dormant (see pitfall
 - [\[Feature\] DFLASH EAGLE-style draft-tree verification](<https://github.com/sgl-project/sglang/pull/31069>)
 - [\[Sepc\]Dflash2 tree drafting](<https://github.com/sgl-project/sglang/pull/36196>)
 - [Muse Spark Open Ultrafast: Pushing beyond 1,000 Tokens per second](<https://www.lmsys.org/blog/2026-11-05-muse-spark-open-ultrafast>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-calibrated-EYRVLxNmmmwu.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8tree-pcbWUqlIiJO0.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-wide-6mVnRbwOroVn.md>)
 
 ## Related techniques
 
@@ -215,5 +256,7 @@ tree-attention kernel); that is the branch the review found dormant (see pitfall
 - [ReAnchor extra draft blocks from rejected verify rows](<./reanchor-drafts-from-rejected-rows.md>)
 - [Vectorized prefix-reduction accept/bonus kernel for wide verify blocks](<./vectorized-long-block-accept-kernel.md>)
 - [Drafter-only changes are lossless under greedy verification](<../methodology/drafter-only-changes-under-greedy-verify.md>)
+- [Int8 decode activations with one scale per 256 values](<../numerics/coarse-block-int8-activation-quant.md>)
+- [Shared-row WMMA decode/verify attention with absolute 64-key splits for exact AR parity](<../attention-kernels/muse-glimmer-shared-row-wmma-decode-verify.md>)
 
 <!-- END GENERATED REFERENCES -->
