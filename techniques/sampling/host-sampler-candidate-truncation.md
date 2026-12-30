@@ -23,6 +23,7 @@ models:
   - DeepSeek-V4.1-Flash-1017
 bottleneck: latency/launch
 related:
+  - shortlist-sampling-with-tail-mass-bounds
   - gpu-sampling-ids-only-readback
   - exact-speculative-rejection-sampling
   - sort-free-small-k-topk-multiblock-softmax
@@ -99,6 +100,8 @@ host's many cores.
 - The cutoff makes the sampled distribution differ from exact softmax by at most ~1.2e-8 of the mass at this vocab
   size; scale the bound with vocabulary size if you reuse it (248K tokens gives ~2.3e-8).
 - NaN logits must be filtered before the max; dsx skips them for the max and returns greedy if the max is not finite.
+- To avoid discarding the tail, [bound its mass](<./shortlist-sampling-with-tail-mass-bounds.md>)
+  and fetch the full row when the omitted tokens could change the draw.
 - Truncation does not fix the copy itself. Moving sampling to the GPU ([gpu-sampling-ids-only-readback](<./gpu-sampling-ids-only-readback.md>)) removes it, and
   dsx later did that for eligible requests.
 - An earlier variant (rayon for host work) shared cores with the spinning expert pool; the same [revision omitted] commit moved
@@ -109,6 +112,7 @@ host's many cores.
 
 ## Related techniques
 
+- [Sample from a GPU shortlist with bounds on the omitted probability mass](<./shortlist-sampling-with-tail-mass-bounds.md>)
 - [On-GPU sampling/argmax/top-k so only token ids or small candidate sets cross PCIe](<./gpu-sampling-ids-only-readback.md>)
 - [Exact speculative sampling (min(1,p/q) accept, residual resample)](<./exact-speculative-rejection-sampling.md>)
 - [Sort-free small-k top-k/top-p sampler with multi-block vocabulary softmax](<./sort-free-small-k-topk-multiblock-softmax.md>)

@@ -65,6 +65,12 @@ projects:
       survivors with exact BF16 head, bitwise identical winner values/argmax for rows 1-8, rows >8
       fallback; standalone row 1 7.51 -> 5.05 ms, row 4 7.77 -> 5.61 ms; AR 0.9392 -> 0.8809 s
       (25.55 -> 27.24 tok/s, +6.6%), adaptive MTP 0.8554 -> 0.8243 s, all IDs identical"
+  - project: hipengine
+    status: default
+    date: 2026-12-30
+    result: >-
+      Qwen4-35B Q6_K on gfx1151, probabilistic screen with exact rescoring: 90,720 screened
+      positions matched the full head and 10,048 fell back. Strict always reads the full head.
 lineage:
   origin: "Maxrio9/basalt's q80_vhead.cu (qwen4-nvfp4-gb10 branch, credited to CallitaCrushes, MIT): a
     bit-split Q8_0 vocab head with a 4-bit screen, exact interval bounds and an exact pass on
@@ -73,6 +79,7 @@ lineage:
     StargazerX0/SpecPilot (SPECPILOT_D4_HEAD=int8 / SPECPILOT_D2Q_HEAD=cert). hipEngine's NemoChonk
     per-row signed Q8 screen is a later independent implementation of the same exact-rescore idea."
   credit:
+    - RaBitQ authors and gufo contributors (probabilistic sign screen)
     - Maxrio9 / CallitaCrushes (basalt)
     - "@jmacftw (Jason McCartney, pointed to sparkmodelbench)"
     - Enntity (sparkmodelbench)
@@ -81,13 +88,16 @@ lineage:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/kernels/hip_gfx1100/quant/gguf_screened_head.hip
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-screened-head-gbJy1pgMYGub.md
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-screened-head-qualified-LVeOmUJ6y26O.md
     - https://github.com/Enntity/sparkmodelbench
     - https://github.com/Maxrio9/basalt/blob/qwen4-nvfp4-gb10/src/models/qwen4exp/kernels/q80_vhead.cu
     - https://github.com/StargazerX0/SpecPilot
     - https://x.com/jmacftw/status/2129285403345567864
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/nemochonk.hip
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/nemochonk_device.py
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/kernels/hip_gfx1151/nemochonk.hip
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/runtime/nemochonk_device.py
 ---
 
 ## What it does
@@ -171,6 +181,15 @@ the head, and its 3.3 GB/s link is fine for a few KB per token.
 
 ## Tradeoffs and pitfalls
 
+- **Exact rescoring cannot recover a discarded winner.** Unlike the interval screens above,
+  Qwen4's [RaBitQ variant](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/kernels/hip_gfx1100/quant/gguf_screened_head.hip)
+  uses a statistical cutoff. Rotate the weight residual, keep one sign per component and
+  rescore the best 64 estimates exactly. Screen possible challengers with a second residual
+  sign before rescoring survivors. The 6.5-deviation margin can miss an outlier.
+  [All 90,720 screened positions matched](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-screened-head-qualified-LVeOmUJ6y26O.md);
+  the other 10,048 overflowed the candidate buffer and ran the full head. Use the full head
+  for strict agreement or when the caller needs all logits.
+
 - **Only selection is exact.** Greedy and top-k (k <= 64) are bit-identical; anything that needs the full
   distribution (top-p without top-k, full softmax, log-probabilities, eval logits, presence penalties in q4x's first
   version) must use the full exact GEMV.
@@ -189,11 +208,11 @@ the head, and its 3.3 GB/s link is fine for a few KB per token.
 
 ## References
 
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/kernels/hip_gfx1100/quant/gguf_screened_head.hip>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-screened-head-gbJy1pgMYGub.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-screened-head-qualified-LVeOmUJ6y26O.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/kernels/hip_gfx1151/nemochonk.hip>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/runtime/nemochonk_device.py>)
 - [Enntity/sparkmodelbench](<https://github.com/Enntity/sparkmodelbench>)
 - [aktor-lab/basalt](<https://github.com/Maxrio9/basalt/blob/qwen4-nvfp4-gb10/src/models/qwen4exp/kernels/q80_vhead.cu>)
 - [StargazerX0/SpecPilot](<https://github.com/StargazerX0/SpecPilot>)
 - [Post by @jmacftw](<https://x.com/jmacftw/status/2129285403345567864>)
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1151/nemochonk.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/runtime/nemochonk_device.py>)
 
 ## Related techniques
 

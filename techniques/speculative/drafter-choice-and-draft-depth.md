@@ -1,18 +1,14 @@
 ---
 id: drafter-choice-and-draft-depth
-name: Drafter choice before draft width - a heavier drafter, MTP and per-type caps all lose
+name: Choosing a drafter and depth by workload and concurrency
 category: speculative
 secondary_categories:
   - serving-system
   - methodology
-summary: On 3x AMD Instinct MI50 the drafter's payoff is decided before any width tuning - by which
-  drafter runs and how deep it drafts. A heavier 16-row block drafter reached 85.7% acceptance against
-  75.4% and cost 31.11 against 20.77 ms per token (+49.8%), because its draft round was 48.4 against
-  13.3-15.7 ms. MTP in a second engine gave 1.184x decode at 55.0% acceptance but 60.6 -> 68.4 s end to
-  end (+12.9%) on a long prompt with a short answer. Per-request draft caps by text type moved the win
-  between cells with a paired mean of +0.010 ms (+0.044 median, 12 of 24 negative) and per-type width
-  policy lost 0.85 and 2.54 ms per token in prose; a forced 16-row window lost 18.1%. The block drafter
-  at three drafts is the only configuration that pays, and prefilling it is free (+0.07 to +0.23%).
+summary: >-
+  Compare drafters at the prompt lengths and concurrency you serve. Higher acceptance can
+  cost more per emitted token, and a faster decode can lose once you include prefill. Tune
+  draft depth against total request time for each viable drafter.
 hardware:
   - Radeon 8060S (gfx1151)
   - 3x AMD Instinct MI50 (gfx906, wave64, 32 GB VRAM)
@@ -33,6 +29,7 @@ models:
   - GLM-5.3-Flash (IQ2_S tier)
 bottleneck: latency
 related:
+  - target-aligned-chunked-drafter-prefill
   - dflash-block-diffusion-drafter
   - native-mtp-chained-self-speculation
   - cost-model-per-step-draft-length
@@ -128,7 +125,7 @@ projects:
     status: rejected
     date: 2026-12-30
     result: >-
-      Radeon 8060S Qwen3.8-27B: DFlash2 as the default. It averaged 1.08, 1.06, 1.03 and
+      Radeon 8060S Qwen3.8-27B: MTP stayed the default. DFlash2 averaged 1.08, 1.06, 1.03 and
       0.89 times the MTP head's speed at 1, 2, 4 and 8 requests and requires loading a
       second model.
 lineage:
@@ -150,23 +147,14 @@ lineage:
 
 ## What it does
 
-Speculative decoding is usually tuned at the window: how many rows to verify, where to cut. On this rig
-that tuning is nearly exhausted - the production path runs a four-row window with a confidence cut and a
-floor of one kept draft, and the whole policy change was worth 20.230 -> 19.769 ms per token. What
-actually decides whether the drafter pays is the choice made before the window exists: **which drafter
-runs and how deep it drafts.**
+Choose the drafter that minimizes time per returned token at your serving load. Include
+prompt processing, draft generation and verification. Compare with plain decoding at the
+same concurrency before tuning how many proposals to check.
 
-The measurements point one way. A heavier, more accurate drafter is slower at the token level even when
-it is right more often; MTP in a second engine multiplies decode throughput but loses on wall time for
-long prompts with short answers; and policies that size the draft per request or per text type move the
-win between cells without adding any. The configuration that survives is the small block drafter capped
-at three drafts - which is also what the production path already runs - and its prefill price is zero.
-
-The decisive numbers: the heavier 16-row drafter reached **85.7% acceptance against 75.4%** and cost
-**31.11 against 20.77 ms per token (+49.8%)**, because its draft round was **48.4 against 13.3-15.7 ms**
-and it moved 2,578 MB at 53.3 GB/s, **6.9% of the 775 GB/s deck**. Forcing its window to 16 rows cost
-another **+18.1%**. The per-request cap by text type was neutral at the mean (**+0.010 ms**, 12 of 24
-cells negative) and the per-type width policy lost **0.85 and 2.54 ms per token** in prose.
+On three MI50s, a heavier drafter raised acceptance from 75.4% to 85.7% but increased time
+per token from 20.77 to 31.11 ms. Its draft round took 48.4 ms instead of 13.3–15.7 ms.
+On a Radeon 8060S, the preferred drafter changed with the number of requests and whether
+the answer depended on text outside the draft window.
 
 ## How it works
 
@@ -279,38 +267,16 @@ lose on wall time when the answer is short relative to the prompt.
 
 ### MTP or DFlash2 on a Radeon 8060S
 
-hipEngine compared the two drafters on two Qwen models. The better choice depended on the
-model, the text and the number of requests.
+**Qwen4-35B, one request.** On [nine prompts × 160 tokens](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4-dflash2-gfx1151-t4Lq9WcVx2Ns.md), DFlash2 ran at 94.0 tok/s versus 84.3 for MTP (best of two). Its 2,048-token window
+matters when the answer depends on earlier text. In a [document test](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4-drafter-crossover-Hn2vC8sYpD4m.md)
+with 192 greedy outputs and one run per case, DFlash2 led on questions at 2,000 tokens
+(71.5 versus 67.0 tok/s) but trailed at 8,000 (64.3 versus 72.1). Unrelated code and story
+tasks still favored DFlash2 by 5–15%.
 
-**Qwen4-35B, one request.** On [nine prompts × 160 tokens](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4-dflash2-gfx1151-t4Lq9WcVx2Ns.md), DFlash2 ran
-at 94.0 tok/s and the MTP head at 84.3. DFlash2 was slightly slower on story text (58.6 vs 60.6).
-A [second test](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4-drafter-crossover-Hn2vC8sYpD4m.md) put four tasks behind documents of increasing length:
-
-| Document tokens | All tasks, MTP → DFlash2 (tok/s) | Answers about the document |
-|---:|---:|---:|
-| 0 | 66.8 → 74.7 | — |
-| 1,000 | 70.9 → 74.2 | 74.7 → 77.6 |
-| 2,000 | 66.9 → 72.0 | 67.0 → 71.5 |
-| 3,000 | 71.2 → 76.2 | 75.7 → 74.9 |
-| 4,000 | 67.2 → 68.0 | 68.1 → 63.3 |
-| 8,000 | 67.8 → 67.7 | 72.1 → 64.3 |
-
-DFlash2 sees only the last 2,048 tokens, so it lost on questions about longer documents. It
-stayed 5–15% faster on unrelated code and story tasks. hipEngine uses DFlash2 by default for
-this model.
-
-**Qwen3.8-27B, several requests.** hipEngine kept the MTP head as the default. DFlash2 is a
-second model to load and was not faster at every request count.
-
-| Requests | [DFlash2 speed relative to MTP](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-27b-dflash2-against-mtp-1-to-8-requests-5zPfphSkPmKk.md) |
-|---:|---:|
-| 1 | 1.08× |
-| 2 | 1.06× |
-| 4 | 1.03× |
-| 8 | 0.89× |
-
-These are geometric means over short questions, long prompts and code edits. Code edits
-favored DFlash2 most, by 1.22–1.33× at four requests.
+**Qwen3.8-27B, several requests.** In the [corrected comparison](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-27b-dflash2-against-mtp-1-to-8-requests-5zPfphSkPmKk.md),
+four simultaneous code edits favored DFlash2 (63.7 versus 49.3 tok/s); eight favored MTP
+(48.9 versus 44.0). These are median aggregate rates over three runs including prefill,
+with 256 output tokens per edit. MTP remained the default and needs no second model.
 
 ### Three MI50 cards
 
@@ -343,14 +309,14 @@ favored DFlash2 most, by 1.22–1.33× at four requests.
   negative, against an A/A floor of +0.151 mean; and the width policy lost 0.85 and 2.54 ms in prose
   where it was supposed to gain. They also need a text-type detector that does not exist before the
   answer starts.
-- **A win on another layout is not a win.** Width 4 under tensor-parallel-3 measured -12.8%, but the
-  production layout is layer-split and already runs that width. Pillar wins have to be checked against
-  the serving layout before they are called adoptions.
+- **Match the serving layout.** A width-four result on three tensor-parallel GPUs does not
+  predict the gain on a layer-split server that already uses that width.
 - **MTP is a different trade, not a better drafter.** 1.184x on decode, but a 2.26x step cost turns into
   +12.9% wall time on a long prompt with a short answer, and 14.9% of prefill is lost to the speculative
   path.
-- **Prefill is not where the drafter costs.** +0.07, -0.08 and +0.23% at three prompt lengths, while
-  decode gained 8-10 ms per token. Do not budget the drafter as a prefill cost.
+- **Measure prefill by provider.** The MI50 block drafter changed prefill time by less than
+  0.25% at all three lengths. A drafter that forces smaller [target chunks](<./target-aligned-chunked-drafter-prefill.md>)
+  can instead dominate prompt time.
 - **Read the log before tuning.** The production acceptance series was 43.1% at 12k and 46.6% at 32k,
   with suffix drafts at 80.6% - a very different picture from the 75% first-position figure, and the
   reason a single acceptance number is a bad target.
@@ -367,6 +333,7 @@ favored DFlash2 most, by 1.22–1.33× at four requests.
 
 ## Related techniques
 
+- [Match drafter prompt appends to target prefill chunks](<./target-aligned-chunked-drafter-prefill.md>)
 - [DFlash/DFlash2 block-diffusion drafter](<./dflash-block-diffusion-drafter.md>)
 - [Native MTP-layer self-speculation chained for multiple drafts](<./native-mtp-chained-self-speculation.md>)
 - [Per-step draft/verify length from acceptance estimate and profiled cost curve](<./cost-model-per-step-draft-length.md>)

@@ -4,7 +4,10 @@ name: Width-aware adaptive MTP depth policy with batch synchronization and stick
 category: speculative
 secondary_categories:
   - serving-system
-summary: "Choose one MTP draft depth per resident batch from recent acceptance using width-dependent windows and thresholds, lock wide batches at depth 1 after a downshift, cap full eight-row batches at depth 1, synchronize cycles until every row drains its pending tokens, and fall back sticky to target-only AR at widths 4-7 when depth-1 acceptance stays below 90%."
+summary: >-
+  Set draft depth from acceptance and the free rows in a verification pass. As concurrency
+  grows, shorten drafts or switch to plain decoding before an extra pass costs more than
+  the accepted tokens save.
 hardware:
   - Radeon Pro W7900 (gfx1100)
   - AMD Radeon 8060S / Strix Halo (gfx1151, 120 GiB unified memory)
@@ -71,15 +74,15 @@ projects:
     status: default
     date: 2026-12-30
     result: >-
-      Radeon 8060S NemoChonk: a lone request now chooses its depth from draft probability,
-      24.99 -> 26.32 tok/s on Flash and 59.74 -> 62.77 on Nano against fixed depth three. Up
-      to two requests that did not ask for drafts now get them.
+      Radeon 8060S NemoChonk: a lone request chooses its depth from draft probability,
+      24.99 -> 26.32 tok/s on Flash and 59.74 -> 62.77 on Nano against fixed depth three.
 lineage:
   origin: "Built in hipEngine for NemoChonk after the earlier depth-3/depth-1 hysteresis controller took up to eight cycles to downshift and let resident rows start solo cycles as soon as one row's pending queue emptied; the policy and fallback were tuned from resident serving evidence on gfx1151."
   credit:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-nemochonk-one-shared-check-uz7RxMBoSZA7.md
     - https://github.com/shisa-ai/hipEngine/commit/f9189fa8fb
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-gfx1151-moe-one-slot-mtp-n7t7Gk1nOR9E.md
     - https://github.com/shisa-ai/hipEngine
@@ -99,24 +102,26 @@ lineage:
 
 ## What it does
 
-MTP speculative decoding at one request wins when draft acceptance is high, but at wider resident batches verification and draft cost grows with width, and one poorly accepted row can drag a shared cycle down. The earlier adaptive controller started at depth 3, needed up to eight cycles to downshift to depth 1, and started a new speculative cycle as soon as any row had an empty pending queue, which let rows desynchronize and run solo tail cycles.
+As more requests share a batch, ordinary decoding already spreads weight reads over more
+tokens. Extra draft rows must earn back their cost at that batch width.
 
-This policy makes the depth decision width-aware and batch-wide. It shortens the acceptance window for wider batches, raises the acceptance threshold with width, locks a wide batch at depth 1 after a downshift, forces depth 1 at full eight-row capacity, and waits until every active speculative row has drained its pending tokens before starting the next cycle. At widths 4-7 it also adds a sticky target-only AR fallback when depth-1 acceptance stays below 90%. The policy changes scheduling only; MTP outputs remain token-identical to AR.
+A common depth keeps rows together but can force another weight pass. Three requests with
+three drafts each need twelve rows including their roots. NemoChonk's eight-row verifier
+instead reserves the three roots and [shares the remaining rows](<./shared-verify-rows-across-requests.md>)
+according to predicted acceptance.
 
 ## How it works
+
+The earlier fixed-width controller used these rules when all requests had to draft at the same depth:
 
 - **Per-row acceptance controller.** Each row starts at the checkpoint depth (3 for NemoChonk). The controller averages accepted drafts over a three-cycle window at widths 1-2 and a one-cycle window at width 3 and above. `_threshold` sets `base = 0.68 if max_depth >= 3 else 0.60`, then width 2 = `base + 0.02`, width 3 = `base + 0.22`, width >=4 = 1.0; for a depth-3 head that is 0.68/0.70/0.90/1.0, and for a shallower head 0.60/0.62/0.82/1.0. A rate below the threshold selects depth 1; a rate at or above it selects the checkpoint depth. A downshift at width 3 or above locks the row at depth 1 so it does not oscillate back.
 - **One group depth for the resident batch.** The runner takes the minimum depth across active speculative rows so every row shares the same draft and verify shape. If all active rows are adaptive and there are eight of them, the group depth is forced to 1: at full capacity depth 1 already amortizes the weight passes and matches or beats depth 3 even with perfect acceptance.
 - **Explicit candidate budgets on NemoChonk.** With adaptation disabled, `_mtp_depth_controller` clamps an explicit candidate budget to `max(1, min(mtp.depth, explicit))` and sets `adaptive=False`; it does not raise or enforce a search-bounds range. The separate DFlash `AdaptiveDepthController` fixed-budget behavior lives in [dflash-fixed-budget-outside-adaptive-range](<./dflash-fixed-budget-outside-adaptive-range.md>).
-- **Pending-drained cycle synchronization.** A new resident speculative cycle starts only when every active speculative row has an empty pending queue. `decode_batch` emits pending tokens for rows that have them and waits for the others until the batch drains, so the next cycle keeps every row together instead of starting a new draft for one row while another is still emitting verified tokens.
-- **Sticky target-only AR fallback.** At widths 4-7, when a row's draft budget is 1, the controller tracks its last two depth-1 cycles. If pooled acceptance stays below 0.90, it marks the row for AR fallback. If any active row requests fallback, the shared resident cycle takes one target-only step with no draft or verification extras and hands each active row to the plain AR decode path. The transition is sticky because MTP state does not have to be replayed after a gap. Widths 1-3 and 8 keep the existing policy. Telemetry records the first fallback position, AR output tokens emitted in speculative cycles and AR step reason counts, keeps MTP telemetry on the transitioned row, and excludes post-fallback AR tokens from `mtp_output_tokens`.
-
-## Why it fits the hardware and the model
-
-NemoChonk runs a 95B-A7B hybrid GDP linear-attention and sparse-MQA MoE decoder on gfx1151 with a W8/FP8 default, a depth-3 checkpoint MTP head, per-slot state and a resident capacity of eight rows. Batched MTP shares draft and verification weight passes, but the extra verification rows and draft rows grow with width, and acceptance varies sharply across prompts. At width 8 the batch is already wide enough that depth 1 is the right shape; at mixed-acceptance widths 5-7, depth-1 verification can cost more than it saves, which is where target-only AR fallback wins. Synchronizing rows keeps them batched for the shared weight reads and avoids solo tail cycles that lose the batching benefit.
-
-The controller changes how many drafts to propose and when to switch to plain decode.
-The serving tests compared autoregressive and MTP token IDs at each batch width.
+- **Drain pending tokens together.** Wait for every row to emit its verified tokens before
+  starting another shared cycle. Otherwise a row that accepted fewer drafts runs alone.
+- **Stop when even depth one loses.** At widths 4–7, if a row's last two depth-one cycles
+  averaged below 90% acceptance, the entire batch switched to plain decode. Staying there
+  avoided rebuilding draft state after a gap.
 
 ## Results
 
@@ -130,12 +135,12 @@ The serving tests compared autoregressive and MTP token IDs at each batch width.
   three beat this acceptance-based controller on four prompts (11.72 vs 10.99 tok/s). On
   two others, the controller won one (12.83 vs 12.33) and lost one (12.29 vs 12.45). Nano
   with spilled banks ran fastest at fixed depth one.
-- **Single requests now use draft probability.** The [replacement rule](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-draft-probability-WZ4PjTwUvRZZ.md)
+- **Use draft probability for a single request.** The [replacement rule](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-draft-probability-WZ4PjTwUvRZZ.md)
   keeps drafting while the product of the draft head's probabilities is at least 0.5, up to
   five drafts. It beat fixed depth three on both models: Flash 24.99 → 26.32 tok/s (12
   prompts × 256 tokens) and Nano 59.74 → 62.77 (six × 128). See
-  [confidence-early-stop-drafting](<./confidence-early-stop-drafting.md>). Batches and
-  explicit depths do not use it.
+  [confidence-early-stop-drafting](<./confidence-early-stop-drafting.md>). Explicit depths bypass this rule. For concurrent
+  requests, allocate rows across the group.
 - **Verifier capacity.** [Bounding verification by session capacity](https://github.com/shisa-ai/hipEngine/commit/1421c54c23)
   removed a 65,544-position cutoff on gfx1151. Dense Qwen3.8 took 55.4 → 35.4 s at
   65,400+320 tokens and 25.4 → 12.8 s at 66,000+128 (one run each). Explicit MoE MTP at
@@ -175,14 +180,12 @@ All-accepted widths 4-7 stayed at 1.185 / 1.124 / 1.138 / 1.038x AR, and AR/MTP 
 
 ## Tradeoffs and pitfalls
 
-- **Separate admission from depth.** The [December 29 NemoChonk policy](https://github.com/shisa-ai/hipEngine/commit/f9189fa8fb)
-  drafted one eligible greedy request on gfx1151 and switched to plain decoding when a
-  second arrived. hipEngine then [raised the limit to two](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-nemochonk-two-unasked-drafts-served-HZMG3ujCARsq.md).
-  Two served requests ran at 79.3 tok/s with drafts and 75.2 without on Nano, and 33.7
-  against 25.1 on Flash. An [earlier direct test](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-unasked-drafts-w8Jd5TnGq3Ra.md)
-  showed why it stops there: at three requests Nano fell from 103.0 to 74.5 tok/s with
-  drafts, although Flash still gained (36.0 → 41.2). This is not the Qwen3.8 admission rule.
-- **Fallback is batch-wide and sticky.** When any active row triggers fallback, the shared cycle goes target-only and the active rows transition to plain AR. Re-entering MTP would require replaying MTP state after a gap, so the policy does not try. Only widths 4-7 trigger it; widths 1-3 and 8 keep their policy.
+- **Retest admission after changing the verifier.** An earlier direct test at three requests
+  favored plain decoding on Nano (103.0 versus 74.5 tok/s). With [one shared pass](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-nemochonk-one-shared-check-uz7RxMBoSZA7.md),
+  steady prose at three favored drafting (98.4 versus 90.7); four did not (104.1 versus
+  106.0). The automatic limit rose to three. These were different workloads.
+- **Test near ties.** In the [two-request comparison](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-nemochonk-two-unasked-drafts-served-HZMG3ujCARsq.md),
+  Flash changed text in two of ten paired runs. Nano matched in all ten.
 - **Synchronization trades per-row latency for batch shape.** A row that has drained its pending tokens waits for the others before the next cycle. That avoids solo tail cycles and keeps shared weight passes batched, but a short row can wait behind a slower row.
 - **The thresholds are measured heuristics, not a cost model.** They come from NemoChonk on gfx1151 with a depth-3 head and capacity eight. Re-tune on serving evidence for another model, head depth, quantization or hardware. The fixed-budget rules for the DFlash controller are separate; do not conflate them with this NemoChonk policy.
 - **Rejected alternatives.** An early form of draft-confidence gating, using the fused W8 draft-head top-1 logit rather than a probability, was slightly slower overall (serial adaptive 29.12 -> 28.94 tok/s, -0.6%; serving distinct widths 2-3 lost 1.5-2.3% and widths 4-8 were neutral) and was reverted. Context-length-only depth thresholds showed no monotonic rule from 4K to 32K and trailed depth 3 by 7% at 16K on diverse prompts. Probing depths 4-5 was slower and failed token parity against AR at the capital prompt; tree speculation would need tree-mask attention/indexer and rollback support not present in this path.
@@ -192,7 +195,7 @@ All-accepted widths 4-7 stayed at 1.185 / 1.124 / 1.138 / 1.038x AR, and AR/MTP 
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/commit/f9189fa8fb>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-gfx1151-moe-one-slot-mtp-n7t7Gk1nOR9E.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/generation/nemochonk.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/tests/test_unit_nemochonk.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/tests/test_gpu_nemochonk.py>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-28-gfx1151-mtp-capacity-limit-bRFcW8OruXsx.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-spill-depth-dMI2wJaQP2ov.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-nemochonk-adaptive-depth-Cx514deUrCOY.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/commit/958e1f4e61>), [Citation 11](<https://github.com/shisa-ai/hipEngine/commit/76e8266f1a>), [Citation 12](<https://github.com/shisa-ai/hipEngine/commit/1421c54c23>), [Citation 13](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-draft-probability-WZ4PjTwUvRZZ.md>), [Citation 14](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-nemochonk-two-unasked-drafts-served-HZMG3ujCARsq.md>), [Citation 15](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-unasked-drafts-w8Jd5TnGq3Ra.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-nemochonk-one-shared-check-uz7RxMBoSZA7.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/commit/f9189fa8fb>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-gfx1151-moe-one-slot-mtp-n7t7Gk1nOR9E.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/generation/nemochonk.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/tests/test_unit_nemochonk.py>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/tests/test_gpu_nemochonk.py>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-28-gfx1151-mtp-capacity-limit-bRFcW8OruXsx.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-spill-depth-dMI2wJaQP2ov.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-nemochonk-adaptive-depth-Cx514deUrCOY.md>), [Citation 11](<https://github.com/shisa-ai/hipEngine/commit/958e1f4e61>), [Citation 12](<https://github.com/shisa-ai/hipEngine/commit/76e8266f1a>), [Citation 13](<https://github.com/shisa-ai/hipEngine/commit/1421c54c23>), [Citation 14](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-draft-probability-WZ4PjTwUvRZZ.md>), [Citation 15](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-nemochonk-two-unasked-drafts-served-HZMG3ujCARsq.md>), [Citation 16](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-unasked-drafts-w8Jd5TnGq3Ra.md>)
 
 ## Related techniques
 

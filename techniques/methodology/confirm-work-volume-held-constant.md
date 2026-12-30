@@ -40,18 +40,19 @@ projects:
     status: default
     date: 2026-12-29
     result: >-
-      W7900 Glimmer 1.5: a draft kernel 23% faster in isolation made 42 requests slower,
-      45.994 -> 46.105 s, because its rounding added six verification rounds. hipEngine
-      selects kernels on full generation time and round count.
+      W7900 Glimmer 1.5: a draft kernel cut local time by 23% but added six verification
+      rounds over 42 requests. Wall time changed by 0.24%, below the 0.30% threshold.
 lineage:
   origin: "Compiled in hipEngine from its WMMA/GEMV evaluation audit and Qwen RoPE regression; the lesson generalizes any speed comparison where correctness gates are not part of the timed-arm contract."
   credit:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-27b-dflash2-against-mtp-1-to-8-requests-5zPfphSkPmKk.md
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-long-copies-xFjYHeRLz8p6.md
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/LESSONS-LEARNED.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/OPTIMIZATION.md
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/LESSONS-LEARNED.md
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/OPTIMIZATION.md
     - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-coeff-wg26-CzwOQojta0yn.md
     - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-coeff-wg8-6PnPXFQxbZDI.md
     - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-fp16-product-vZ636xGyPZ1U.md
@@ -121,14 +122,21 @@ total time. hipEngine measured three such changes on Glimmer 1.5 on a W7900, ove
 | [Draft coefficients, 16 → 8 waves](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-coeff-wg8-6PnPXFQxbZDI.md) | 0.5166 → 0.3945 ms per draft | 1,185 → 1,179 | 45.906 → 45.605 |
 | [Exact → rounded FP16 weight products](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-fp16-product-vZ636xGyPZ1U.md) | 33.024 → 32.469 ms per round | 1,185 → 1,293 | 46.823 → 49.650 |
 
-The 26-wave kernel was 23% faster but lost overall. The eight-wave kernel gained from both
-faster rounds and fewer rounds. On 14 other prompts the round count stayed at 1,698, so only
+The 26-wave kernel cut local time by 23% but gave no measurable generation gain. The
+0.24% increase in wall time was below the 0.30% threshold. The eight-wave kernel benefited
+from faster rounds and fewer rounds. On 14 other prompts the round count stayed at 1,698, so only
 the kernel gain carried over: 58.454 → 58.258 s.
 
 Report rounds, time per round and total time together. Test on prompts that were not used to
 choose the kernel, because a small change in rounds may not repeat.
 
 ## Tradeoffs and pitfalls
+
+- **Check the effective limit.** A [seven versus fifteen token copy test](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-long-copies-xFjYHeRLz8p6.md)
+  compared seven against seven: two downstream caps still applied. Log widths at the verifier.
+- **Control prefix reuse and overlap.** Partial cache hits and staggered starts distorted a
+  [Qwen3.8-27B drafter comparison](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-27b-dflash2-against-mtp-1-to-8-requests-5zPfphSkPmKk.md).
+  The rerun used fresh servers and prompts, simultaneous starts and rotated arm order.
 
 - **A speedup from less work is not always invalid.** A legitimate sparse or speculative route
   may do less work by design; the gate is to prove the work reduction is intended and that
@@ -145,7 +153,7 @@ choose the kernel, because a small change in rounds may not repeat.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/docs/LESSONS-LEARNED.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/OPTIMIZATION.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-coeff-wg26-CzwOQojta0yn.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-coeff-wg8-6PnPXFQxbZDI.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-fp16-product-vZ636xGyPZ1U.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-27b-dflash2-against-mtp-1-to-8-requests-5zPfphSkPmKk.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-long-copies-xFjYHeRLz8p6.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/LESSONS-LEARNED.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/OPTIMIZATION.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-coeff-wg26-CzwOQojta0yn.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-coeff-wg8-6PnPXFQxbZDI.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-fp16-product-vZ636xGyPZ1U.md>)
 
 ## Related techniques
 

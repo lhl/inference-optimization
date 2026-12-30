@@ -19,6 +19,8 @@ model_features:
   - sliding and full attention layers
   - speculative verify blocks
 models:
+  - Gemma 4 26B-A4B UD-Q4_K_XL
+  - Qwen4-35B-A3B UD-Q4_K_XL
   - Muse Spark challenge model
   - Qwen3.8-27B
   - Qwen3.5-35B-A3B PARO
@@ -74,6 +76,8 @@ lineage:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-29-gemma4-short-prefill-CewnSKpyY5II.md
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-short-prompt-pieces-Ymdc3AAIG6vT.md
     - https://github.com/PostTrainLLM/posttrainllm
     - https://github.com/ScrashOff/okc-muse-kernels
     - https://github.com/syv-ai/HyperQwen
@@ -157,6 +161,16 @@ team noted that its own weak shapes were the same long-context verify class.
 
 ## Tradeoffs and pitfalls
 
+- **Vary live keys independently of query rows.** On gfx1151, [Gemma 4](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-29-gemma4-short-prefill-CewnSKpyY5II.md)
+  kept strict attention below 256 live keys even though WMMA was faster at 128. The short
+  fallback improved tool tasks from 69 to 71 of 76. A short tail after a long prefix still
+  qualifies for WMMA.
+- **Test between benchmark sizes.** On [16-head Qwen4](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-short-prompt-pieces-Ymdc3AAIG6vT.md)
+  after 30,000 keys, scalar attention won at eight query rows and WMMA at nine. The old
+  512-row threshold came from the smallest tested prompt. Moving attention, projections
+  and residual mixing to wide kernels earlier cut a 256-token suffix after 2,048 tokens
+  from 311 to 178 ms. That timing covers all three changes.
+
 - The predicate must be exact. If it admits a shape outside the measured set, the regression comes back silently.
   Log which path each shape takes.
 - Two kernels to maintain, and numerics differ between paths. PostTrainLLM's BF16 probabilities differ from FA3's
@@ -175,10 +189,10 @@ team noted that its own weak shapes were the same long-context verify class.
 
 ## References
 
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-29-gemma4-short-prefill-CewnSKpyY5II.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-short-prompt-pieces-Ymdc3AAIG6vT.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/PREFILL.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-prefill-short-chunk-attention-Oie49o0unDoO.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/2d6409314>)
 - [PostTrainLLM/posttrainllm](<https://github.com/PostTrainLLM/posttrainllm>)
 - [ScrashOff/okc-muse-kernels](<https://github.com/ScrashOff/okc-muse-kernels>)
 - [syv-ai/HyperQwen](<https://github.com/syv-ai/HyperQwen>)
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/PREFILL.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-prefill-short-chunk-attention-Oie49o0unDoO.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/commit/2d6409314>)
 
 ## Related techniques
 

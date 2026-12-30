@@ -79,6 +79,7 @@ lineage:
     - claude-w1, claude-w3, codex-a, kimi-c (Muse serving team)
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md
     - https://arxiv.org/abs/2604.12989
     - https://arxiv.org/abs/2605.20104
     - https://arxiv.org/abs/2605.29727
@@ -197,9 +198,11 @@ The best tree size depended on the verifier. With [exact verification](https://g
 a 16-row tree raised time per round from 51.12 to 97.36 ms and cut decode from 71.03 to 50.08
 tok/s. The INT8 verifier shares one weight read across all 16 rows, so the larger tree paid.
 
-Trees with the exact verifier matched plain greedy output. The INT8 verifier can change the
-text, so hipEngine uses it only in the opt-in `fast` profile. The INT8 tree matched the INT8
-chain on all 42 outputs. Calibration fitted acceptance on four prompts and helped eight of the
+Test tree shape with the verifier held fixed. The INT8 tree matched the INT8 chain on all
+42 outputs, but either can differ from ordinary greedy decoding. Glimmer's gfx1100
+[production and fast profiles](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md)
+use INT8 for eligible greedy DFlash requests. The strict verifier retains ordinary arithmetic.
+Calibration fitted acceptance on four prompts and helped eight of the
 ten held-out prompts; SQL copying and a rate-limiter prompt became slower.
 
 ## Tradeoffs and pitfalls
@@ -231,6 +234,7 @@ ten held-out prompts; SQL copying and a rate-limiter prompt became slower.
 
 ## References
 
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-calibrated-EYRVLxNmmmwu.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8tree-pcbWUqlIiJO0.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-wide-6mVnRbwOroVn.md>)
 - [Accelerating Speculative Decoding with Block Diffusion Draft Trees](<https://arxiv.org/abs/2604.12989>)
 - [Draft Less, Retrieve More: Hybrid Tree Construction for Speculative Decoding](<https://arxiv.org/abs/2605.20104>)
 - [Bastion: Budget-Aware Speculative Decoding with Tree-structured Block Diffusion Drafting](<https://arxiv.org/abs/2605.29727>)
@@ -243,7 +247,6 @@ ten held-out prompts; SQL copying and a rate-limiter prompt became slower.
 - [\[Feature\] DFLASH EAGLE-style draft-tree verification](<https://github.com/sgl-project/sglang/pull/31069>)
 - [\[Sepc\]Dflash2 tree drafting](<https://github.com/sgl-project/sglang/pull/36196>)
 - [Muse Spark Open Ultrafast: Pushing beyond 1,000 Tokens per second](<https://www.lmsys.org/blog/2026-11-05-muse-spark-open-ultrafast>)
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-calibrated-EYRVLxNmmmwu.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8tree-pcbWUqlIiJO0.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-wide-6mVnRbwOroVn.md>)
 
 ## Related techniques
 

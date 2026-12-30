@@ -7,8 +7,8 @@ secondary_categories:
   - speculative
 summary: >-
   Some GGUF files repeat one scale and one minimum across all eight sub-blocks of every
-  Q4_K block. Detect this per matrix when loading, store each block's two products exactly
-  in 20 bits, and use one resident layout for INT8 verification, prefill and decode.
+  Q4_K block. Detect this per matrix when loading, store each block's two products in
+  20 bits each without rounding, and use one resident layout for INT8 verification, prefill and decode.
 hardware:
   - Radeon Pro W7900 (gfx1100)
 hardware_features:
@@ -49,6 +49,12 @@ projects:
     result: >-
       Rounding the products to FP16 made each round faster but added 108 rounds: 42 requests
       took 49.650 s instead of 46.823 s, and only 9 of 42 fast outputs matched.
+  - project: hipengine
+    status: default
+    date: 2026-12-30
+    result: >-
+      W7900, production Glimmer 1.5 with DFlash2: 417 compact target matrices occupied
+      13,778,179,328 bytes. Strict and target-only loads keep their original layout.
 lineage:
   origin: >-
     Citri stores uniform Glimmer blocks as interleaved 16-output strips with two half-precision
@@ -59,6 +65,8 @@ lineage:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/generation/muse_glimmer_gguf.py
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/campaigns/GFX1100-GLIMMER-CITRI.md
     - https://github.com/kazuho/citri-museglimmer15-rx7900xtx/blob/0fba51e8126c7398ae5e3ded122c99764e31600a/src/compact.c
     - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/quant/gguf_q4_k_uniform.py
     - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/kernels/hip_gfx1100/quant/gguf_q4_k_uniform.h
@@ -108,42 +116,33 @@ of the file, not of Q4_K, so do not infer it from the format or model name.
 
 ## Results
 
-All timings are from a W7900 with Glimmer 1.5 UD-Q4_K_XL, the Q4_K_M DFlash2 drafter and
-the `fast` profile. The workload was 14 prompts with 129 greedy outputs each, run three
-times: 42 requests, one at a time, without prefix reuse. Times include prefill but not
-model loading. Each row is a separate paired comparison.
+On a W7900 with Glimmer 1.5 UD-Q4_K_XL and its Q4_K_M DFlash2 drafter, replacing compact
+FP32 products with [exact 20-bit products](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-exact20-1kWXGJMIp60T.md)
+saved 333,903,616 bytes. The `fast` run took 46.368 instead of 46.854 s for 14 uncached
+prompts × three runs, one request at a time, 129 greedy outputs each. Times include prefill
+but exclude loading. Both layouts needed 1,185 verification rounds.
 
-| Change | Total time (s) | Rounds | Decision |
-|---|---:|---:|---|
-| T16 to [compact FP32 products](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-compact-matrix-febwdpKlOdrP.md) | 56.826 → 54.175 | 1,197 → 1,197 | kept, then replaced |
-| FP32 to [exact 20-bit products](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-exact20-1kWXGJMIp60T.md) | 46.854 → 46.368 | 1,185 → 1,185 | kept |
-| FP32 to [original bases and codes](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-base-aux-qzEM0MIRAC5c.md) | 46.812 → 46.604 | 1,185 → 1,185 | rejected: larger and slower than 20-bit |
-| FP32 to [rounded FP16 products](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-fp16-product-vZ636xGyPZ1U.md) | 46.823 → 49.650 | 1,185 → 1,293 | rejected |
-
-The 20-bit layout preserved all 42 fast outputs and all 42 outputs from exact verification.
-On 10,335 gold tokens, the INT8 verifier scored +0.00132 nats/token against exact
-verification and answered 16 of 16 retrieval questions. Both results were the same with
-FP32 products.
+Changing the storage format preserved all 42 outputs **within each verifier**. The INT8
+verifier can still produce different text from ordinary decode.
 
 ## Tradeoffs and pitfalls
 
-- **Rounding cost more rounds.** FP16 products cut time per round from 33.024 to 32.469 ms
-  and passed the likelihood, retrieval and task checks. They still made generation slower
-  because verification needed 1,293 rounds instead of 1,185.
-- **Ordinary decode needs its own reader.** The first 20-bit reader slowed four one-token
-  generations from 16.353 to 17.741 s. [Decoding the products once per wave](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-product-reader-NaOaUBsi5DGJ.md)
+- **Check the number of rounds.** [Rounding products to FP16](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-fp16-product-vZ636xGyPZ1U.md)
+  saved one more byte per block and cut time per round from 33.024 to 32.469 ms. It also
+  raised the round count from 1,185 to 1,293 and total time from 46.823 to 49.650 s.
+- **Ordinary decode needs its own reader.** The first 20-bit reader slowed four warm
+  ordinary generations from 16.353 to 17.741 s. [Decoding the products once per wave](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-product-reader-NaOaUBsi5DGJ.md)
   fixed this: 12 requests took 46.674 s, against 49.177 s with FP32 products.
-- **Used only with a drafter.** hipEngine keeps T16 when no drafter is loaded, and for
-  matrices that fail the check.
-- **Tested on one model.** These results cover one Glimmer target file and its drafter on
-  one GPU.
+- **Separate storage from arithmetic.** With a drafter attached, Glimmer's gfx1100
+  `production` and `fast` loaders compact eligible matrices. Even requests that fall back
+  to ordinary arithmetic must read that layout. Strict and target-only loads keep T16.
 
 <!-- BEGIN GENERATED REFERENCES -->
 
 ## References
 
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/generation/muse_glimmer_gguf.py>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/campaigns/GFX1100-GLIMMER-CITRI.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/quant/gguf_q4_k_uniform.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/kernels/hip_gfx1100/quant/gguf_q4_k_uniform.h>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-compact-matrix-febwdpKlOdrP.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-exact20-1kWXGJMIp60T.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-base-aux-qzEM0MIRAC5c.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-fp16-product-vZ636xGyPZ1U.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-product-reader-NaOaUBsi5DGJ.md>)
 - [kazuho/citri-museglimmer15-rx7900xtx](<https://github.com/kazuho/citri-museglimmer15-rx7900xtx/blob/0fba51e8126c7398ae5e3ded122c99764e31600a/src/compact.c>)
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/quant/gguf_q4_k_uniform.py>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/kernels/hip_gfx1100/quant/gguf_q4_k_uniform.h>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-compact-matrix-febwdpKlOdrP.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-exact20-1kWXGJMIp60T.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-base-aux-qzEM0MIRAC5c.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-fp16-product-vZ636xGyPZ1U.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-product-reader-NaOaUBsi5DGJ.md>)
 
 ## Related techniques
 

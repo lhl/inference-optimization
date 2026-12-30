@@ -10,12 +10,14 @@ summary: >-
   avoids rescanning the answer on every update. On a W7900, Qwen4 took 14.048
   instead of 16.067 ms/token over one 3,000-token response.
 hardware:
+  - Radeon 8060S (gfx1151)
   - Radeon Pro W7900 (gfx1100, 48 GB)
 hardware_features:
   - host-side detokenization
   - streaming response
   - speculative verify blocks
 models:
+  - Gemma 4 26B-A4B UD-Q4_K_XL
   - Qwen4-35B-A3B (UD-Q4_K_XL, gfx1100)
   - NemoChonk Nano 95B-A7B (gfx1100)
 model_features:
@@ -46,6 +48,12 @@ projects:
       W7900 NemoChonk Nano 95B-A7B, incremental text plus once-per-request sampler
       planning, one prompt with 6,000 greedy outputs at MTP depth 1: 9.281 -> 8.798 ms/token; GPU idle
       between cycles for the first/last sixth 379/1,918 -> 246/393 us.
+  - project: hipengine
+    status: default
+    date: 2026-12-30
+    result: >-
+      Gemma 4 on gfx1151: the HTTP test produced 40 nonempty updates both with and without
+      MTP. Concatenated text matched blocking output.
 lineage:
   origin: >-
     hipEngine compared incremental and whole-answer detokenization in the Qwen4
@@ -54,6 +62,8 @@ lineage:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/commit/53df007eee
+    - https://github.com/shisa-ai/hipEngine/commit/ab1605ee70
     - https://github.com/shisa-ai/hipEngine
     - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/chat/qwen4_exp.py
     - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/tokenization/nemochonk.py
@@ -80,6 +90,11 @@ single decode of all committed tokens.
   flushes pending bytes before emitting a special token and at the end of the answer.
 - **Committed-token boundary.** Speculative verification can commit several tokens at once;
   feed the accepted token IDs in order and leave rejected drafts out of decoder state.
+- **Separate committed text from publishable text.** Hold a suffix that could still complete
+  a stop string or tool marker. Stream the safe prefix once and withhold tool calls until
+  validation. [Qwen4](https://github.com/shisa-ai/hipEngine/commit/ab1605ee70) had buffered
+  even ordinary text when tools were declared. Test delivery by [blocking generation](https://github.com/shisa-ai/hipEngine/commit/53df007eee)
+  until the client receives an update. Final text equality alone misses this failure.
 - **Check against whole-answer decoding.** Compare concatenated pieces after flushing
   against the tokenizer's decode of the same IDs. Both hipEngine experiments exercised
   300 random sequences with split and invalid UTF-8 and special tokens or chat markers.
@@ -122,7 +137,7 @@ any suffix that its cleanup rules can still change before emitting the next piec
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/chat/qwen4_exp.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/tokenization/nemochonk.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-qwen4-incremental-decode-NjMGUlcai3Gj.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-incremental-decode-zcpjGO4fVPdP.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/96226e6bd4>), [Citation 7](<https://github.com/shisa-ai/hipEngine/commit/52a7d569fb>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/commit/53df007eee>), [Citation 2](<https://github.com/shisa-ai/hipEngine/commit/ab1605ee70>), [Citation 3](<https://github.com/shisa-ai/hipEngine>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/chat/qwen4_exp.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/tokenization/nemochonk.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-qwen4-incremental-decode-NjMGUlcai3Gj.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-incremental-decode-zcpjGO4fVPdP.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/commit/96226e6bd4>), [Citation 9](<https://github.com/shisa-ai/hipEngine/commit/52a7d569fb>)
 
 ## Related techniques
 

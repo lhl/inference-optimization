@@ -18,7 +18,7 @@ hardware_features:
 model_features:
   - model-attached MTP draft head
   - 8 resident request slots
-  - explicit batched MTP; automatic drafting for a lone eligible greedy request
+  - explicit batched MTP and width-limited automatic drafting
   - shared-prefix speculative requests
 models:
   - NemoChonk-Nano-95B-A7B-Preview (gfx1151)
@@ -48,6 +48,12 @@ projects:
       switch to the plain batch when another arrives. Across 45 serial tasks at low
       reasoning, elapsed time fell from 1,107 to 979 s with identical text. At width two,
       explicit drafting lost to plain decoding (32.5 vs 43.1 tok/s).
+  - project: hipengine
+    status: default
+    date: 2026-12-30
+    result: >-
+      NemoChonk Nano on gfx1151, steady prose with 192 output tokens: drafting versus plain
+      ran at 98.4 versus 90.7 tok/s with three requests and 104.1 versus 106.0 with four.
 lineage:
   origin: Original to shisa-ai/hipEngine's NemoChonk gfx1151 serving work; it combines a paged
     KVLiveSpans target/draft store, per-slot MTP state, batched draft/verify scheduling, and
@@ -56,6 +62,7 @@ lineage:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-nemochonk-one-shared-check-uz7RxMBoSZA7.md
     - https://github.com/shisa-ai/hipEngine
     - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/nemochonk_device.py
     - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/generation/nemochonk.py
@@ -90,10 +97,10 @@ the root token.
   shared target prefill, lets the drafter be primed from restored hidden rows, and advances MTP
   prefill incrementally over only the suffix. AR-only entries are skipped by speculative rows
   because they have no hidden prefix.
-- **Capacity and policy.** Explicit MTP is admitted up to eight rows. The [automatic policy](https://github.com/shisa-ai/hipEngine/commit/f9189fa8fb)
-  on gfx1151 drafts only a lone eligible greedy request. If another request arrives, finish
-  the first in the plain batch instead of admitting more speculative rows. Counters
-  report `hidden_entries` and `mtp_entries` so route use is verified rather than inferred.
+- **Separate slot capacity from draft admission.** Eight slots can hold explicit MTP requests.
+  On gfx1151, the [shared verifier](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-nemochonk-one-shared-check-uz7RxMBoSZA7.md)
+  drafts automatically for up to three running requests. Each needs one of the eight verification
+  rows before any proposals fit. A request switched to plain decoding stays there.
 
 ## Why it fits the hardware and the model
 
@@ -142,7 +149,7 @@ MTP, stateful session prefix reuse and `/v1/models` reporting the batched MTP de
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/nemochonk_device.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/generation/nemochonk.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/commit/f9189fa8fb>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-nemochonk-one-shared-check-uz7RxMBoSZA7.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/nemochonk_device.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/generation/nemochonk.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/f9189fa8fb>)
 
 ## Related techniques
 

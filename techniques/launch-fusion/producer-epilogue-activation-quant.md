@@ -223,31 +223,15 @@ quantize launch. It also stops paying when the conversion is put on the consumer
 | dsx | MI325X, DeepSeek-V4.1-Flash | gemv2 producer-written FP8/bf16 activations and last-block epilogues, targeting ~600 small launches per batched step; no isolated number | default |
 | qfnx | RTX 3090 (on the test machine), Qwen3.8-Flash-Next | HC `site_fused` producing the quantized activation at T=1: 26.7 vs 25.9 us per site; at T=5 49.5 vs 44.2 us; tie on RTX 5090 | reverted |
 
-### Work layout decides whether the fusion pays
+### Check who owns the scale group
 
-hipEngine tested this on Glimmer 1.5 with 16-row INT8 verification on a W7900. Each group of
-256 values has one scale. Every variant below wrote the same bytes as the separate kernels.
-Times are totals for 42 requests. The first two producers share one run; the attention gate
-was tested separately.
+Fuse quantization where a wave already has the values that share a scale. In Glimmer's
+16-row INT8 verifier on a W7900, normalization staged the row in shared memory and assigned
+one wave per 256 values. SwiGLU also used one wave per group. Together these changes
+[cut the graph from 738 to 582 launches](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-producer-handoff-sSSulQ2iB3TE.md)
+and wall time for 42 requests from 48.018 to 47.435 s, with identical quantized bytes.
 
-| Producer | Layout | Total time (s) | Decision |
-|---|---|---:|---|
-| [Normalization](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-norm-int8-fP2h1u24F60a.md) | separate quantizer | 48.086 | baseline |
-| | stage the row in shared memory, then one wave per group | 47.630 | kept |
-| | keep values in registers across eight waves | 48.600 | rejected |
-| [SwiGLU](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-silu-int8-1hAuU1SbBcH2.md) | separate quantizer | 48.086 | baseline |
-| | one wave per group | 47.799 | kept |
-| | one 256-thread block per group | 47.928 | rejected |
-| [Attention output gate](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-gate-int8-w8-lDKtJZtlVAth.md) | separate quantizer | 45.660 | baseline |
-| | [one wave](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-gate-int8-w1-XLqP4EIdSsVQ.md) per pair of heads | 45.733 | rejected |
-| | eight waves per pair of heads | 45.487 | kept |
-
-The kept normalization and SwiGLU changes together [cut the target graph from 738 to 582
-launches](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-producer-handoff-sSSulQ2iB3TE.md) and total time from 48.018 to 47.435 s. The
-attention change removed 52 more launches.
-
-Removing a launch was not enough by itself. The one-wave attention kernel removed the same 52
-launches as the eight-wave version but was slower than the baseline. When the
+If fusion forces the producer to own more outputs, count the blocks left to run. When the
 [joint gate and up projection wrote INT8 directly](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-swiglu-stats-WebASWRL1twF.md),
 each block had to own all 256 values of a group, leaving 78 blocks per layer. That took 47.184 s,
 against 46.763 s for [a separate quantizer after the joint projection](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-swiglu-tiles-YINpgdFQxfYC.md).

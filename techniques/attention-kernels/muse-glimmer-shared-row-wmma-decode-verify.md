@@ -55,7 +55,7 @@ projects:
     status: default
     date: 2026-12-30
     result: >-
-      W7900 Glimmer 1.5, 42 requests: skipping empty key blocks cut total time from 45.210
+      W7900 Glimmer 1.5, 42 INT8 verification requests: skipping empty key blocks cut total time from 45.210
       to 44.579 s, and sharing committed key tiles across four tree rows cut it from 44.497
       to 44.138 s. Outputs were unchanged.
 lineage:
@@ -66,10 +66,12 @@ lineage:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-glimmer-long-tree-o3ssxzVm2pxv.md
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md
     - https://github.com/shisa-ai/hipEngine
-    - https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/attention/muse_glimmer_decode_attention.hip
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md
-    - https://github.com/shisa-ai/hipEngine/blob/main/docs/LESSONS-LEARNED.md
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/kernels/hip_gfx1100/attention/muse_glimmer_decode_attention.hip
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/KERNELS.md
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/LESSONS-LEARNED.md
     - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-glimmer-live-skip-OahGH29WIAxH.md
     - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-glimmer-shared-private4-H1qr3198cU9t.md
     - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-prefixattn-RxKYJ2DiUIRz.md
@@ -172,9 +174,14 @@ Glimmer 1.5 with INT8 projections and 16-row draft trees, over 42 requests of 12
   read each complete 16-key tile of common history once. From the first tile that contains a
   branch, each row loads its own ancestors. Total time fell from 44.497 to 44.138 s, and from
   44.467 to 44.149 s in reverse order.
+- **Tune sharing against grid size.** With at least 64 key splits, sharing across two rows
+  instead of four won [24 of 24 long requests](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-glimmer-long-tree-o3ssxzVm2pxv.md)
+  (3,072–8,192 prompt tokens, 513 outputs). Short requests showed no measurable gain.
 
-Outputs and round counts were unchanged in both tests. [Separate launches for the prefix and
-the branches](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-prefixattn-RxKYJ2DiUIRz.md) were slower, at 58.397 s against 57.354.
+The attention changes preserved outputs and round counts within the INT8 path. Unlike the
+original gfx1151 comparison, this does not establish agreement with ordinary greedy decode.
+[Separate launches for the prefix and branches](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-prefixattn-RxKYJ2DiUIRz.md)
+took 58.397 s against 57.354.
 
 ## Tradeoffs and pitfalls
 
@@ -198,7 +205,7 @@ the branches](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/main/hipengine/kernels/hip_gfx1100/attention/muse_glimmer_decode_attention.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/main/docs/KERNELS.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/main/docs/LESSONS-LEARNED.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-glimmer-live-skip-OahGH29WIAxH.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-glimmer-shared-private4-H1qr3198cU9t.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-prefixattn-RxKYJ2DiUIRz.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-glimmer-long-tree-o3ssxzVm2pxv.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/kernels/hip_gfx1100/attention/muse_glimmer_decode_attention.hip>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/KERNELS.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/LESSONS-LEARNED.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-glimmer-live-skip-OahGH29WIAxH.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-glimmer-shared-private4-H1qr3198cU9t.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-prefixattn-RxKYJ2DiUIRz.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md>)
 
 ## Related techniques
 

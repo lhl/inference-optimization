@@ -10,7 +10,6 @@ summary: Stop drafting (or truncate the verify block) once the running product o
 hardware:
   - Radeon 8060S (gfx1151)
   - Radeon RX 7900 XTX (gfx1100, 24 GB)
-  - Radeon 8060S (gfx1151)
   - 2x RTX 3090 (sm_86)
   - 8x V100-SXM2-32GB (sm_70), DGX-1 NVLink2
   - 8x H200 SXM (sm_90a)

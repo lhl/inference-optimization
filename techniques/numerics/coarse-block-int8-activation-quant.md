@@ -40,13 +40,12 @@ projects:
     result: "8x1024-token KL vs FP8 reference: decode path 0.369, prefill path 0.373 (2-bit expert
       build); no measurable cost from the coarser scale"
   - project: hipengine
-    status: opt-in
+    status: default
     date: 2026-12-30
     result: >-
-      W7900 Glimmer 1.5 draft verification: INT8 groups of 256 with shared sums cut a 16-row
-      round from 102.20 to 53.46 ms. Loss changed by +0.00132 nats/token against exact
-      verification with 16/16 retrieval, but only 6 of 12 early outputs matched plain greedy
-      decoding.
+      W7900 Glimmer 1.5 greedy DFlash: the compact INT8 verifier scored +0.001320 nats/token
+      against exact verification on 10,335 gold tokens and passed 16/16 retrieval questions.
+      Greedy tokens can differ. Strict uses ordinary decode arithmetic.
 lineage:
   origin: Q8-style per-block int8 activation quantization comes from llama.cpp's q8_1/q8_K activation
     formats (general knowledge); the 256-value block matching k-quant super-blocks and the finding
@@ -58,6 +57,8 @@ lineage:
     - ggml / llama.cpp (block-quantized activations)
   confidence: medium
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/campaigns/GFX1100-GLIMMER-CITRI.md
+    - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md
     - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8-tIe1moLDlWn4.md
     - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/kernels/hip_gfx1100/quant/gguf_q4_k_uniform.h
     - https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md
@@ -121,25 +122,16 @@ scale](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64d
 `sum(q * x)`, then the kernel applies `scale * sum(q * x) - minimum * sum(x)`. All output
 columns reuse the same sum.
 
-| Test | Exact verifier | INT8 verifier |
-|---|---:|---:|
-| [Time per round, 15 drafts](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8-tIe1moLDlWn4.md) | 102.20 ms | 53.46 ms |
-| Decode, four 512-token prompts, each at its own depth | 72.07 tok/s | 93.95 tok/s |
-| Outputs matching plain greedy decoding | 12 of 12 | 6 of 12 |
+The [two-layout prototype](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8-tIe1moLDlWn4.md)
+cut a fixed 15-proposal round from 102.20 to 53.46 ms but needed 14,120,420,352 extra bytes
+including scratch. With adaptive depths, only 6 of 12 INT8 outputs matched plain greedy
+decoding. A faster round alone did not justify keeping two weight copies.
 
-The first integrated version used a chain of drafts and [lost on ten held-out prompts](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md#single-layout-verifier),
-taking 67.850 s against 64.012 s. Later versions made it faster by replacing the chain with a
-[draft tree](<../speculative/token-tree-verification.md>) and using a
-[compact weight layout](<../quant-weights/lossless-uniform-q4k-compact-layout.md>). At the
-latest revision, [42 requests took 43.796 s with INT8 and 91.028 s with exact verification](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md#recheck-the-merged-glimmer-baseline).
-
-The compact version scored +0.00132 nats/token against exact verification over 10,335 gold
-tokens and answered all 16 retrieval questions. It is still opt-in because it can change the
-text.
-
-[Citri](https://github.com/kazuho/citri-museglimmer15-rx7900xtx) uses one scale per token
-instead of one per 256 values. On 39 requests of equal length it was slightly faster, at 41.887 s and
-145.19 tok/s against 42.356 s and 141.38 for hipEngine. The engines generated different text.
+The deployed verifier shares a [compact layout](<../quant-weights/lossless-uniform-q4k-compact-layout.md>)
+with ordinary decode. On gfx1100, [production and fast](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md)
+use INT8 for eligible greedy DFlash requests. Mean loss rose by 0.001320 nats/token on
+10,335 gold tokens; retrieval passed 16/16. Use strict to preserve ordinary arithmetic.
+Requests that need target sampling or logit processing retain it too.
 
 ## Tradeoffs and pitfalls
 
@@ -157,7 +149,7 @@ instead of one per 256 values. On 39 requests of equal length it was slightly fa
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8-tIe1moLDlWn4.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/kernels/hip_gfx1100/quant/gguf_q4_k_uniform.h>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/campaigns/GFX1100-GLIMMER-CITRI.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8-tIe1moLDlWn4.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/kernels/hip_gfx1100/quant/gguf_q4_k_uniform.h>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md>)
 - [kazuho/citri-museglimmer15-rx7900xtx](<https://github.com/kazuho/citri-museglimmer15-rx7900xtx>)
 
 ## Related techniques
