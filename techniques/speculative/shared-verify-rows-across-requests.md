@@ -31,6 +31,7 @@ related:
   - deferred-recurrent-state-writes
   - hybrid-lookup-plus-model-drafter
   - drafter-choice-and-draft-depth
+  - batched-resident-mtp-paged-state
 projects:
   - project: hipengine
     status: default
@@ -59,6 +60,10 @@ lineage:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/speculative/draft_policy.py
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/generation/qwen4_exp_request_drafts.py
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/generation/qwen4_dflash2.py
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-31-qwen4-draft-prices-H6cH78UwqZuq.md
     - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-dflash2-blocks-together-0ppSNSPMR7fx.md
     - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/speculative/draft_policy.py
     - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/generation/qwen4_exp_request_drafts.py
@@ -88,7 +93,7 @@ choose how many to verify. These decisions have different costs.
 2. **Price the delay.** Rank requests by expected log speed gain per unit of draft and
    verification cost. Among successively longer prefixes of this ranking, choose the best
    group that beats plain decode. Qwen4 charges the delay to requests waiting for prefill too.
-   Its [0.1 margin](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/speculative/draft_policy.py)
+   Its [0.1 margin](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/speculative/draft_policy.py)
    applies to mean log speedup. Individual requests can lose, and the search skips subsets
    that are not prefixes.
 3. **Allocate the checks.** Rank each proposed token by the probability that the whole
@@ -96,7 +101,7 @@ choose how many to verify. These decisions have different costs.
    Pick the prefix length with the most expected emitted tokens per total cycle time. Include
    the draft cost already paid, even for proposals you drop.
 4. **Commit per request.** Keep each request's root and accepted prefix. Discard its rejected
-   suffix independently. A stateful drafter that sat out must catch up before it proposes again.
+   suffix independently. A stateful drafter that sat out must [catch up](<./batched-resident-mtp-paged-state.md>) before proposing again.
 
 ## Results
 
@@ -112,10 +117,15 @@ first-token latency rose from 0.4 to 0.9 s.
 
 ## Tradeoffs and pitfalls
 
-- **Measure the cost curve at dispatch boundaries.** In the eight-request test, growing
-  from 16 to 32 rows cost 61 → 518 ms before the kernel changes and 56 → 84 ms after.
-  Qwen4 discounts extra rows beyond 28 and favors multiples of eight above 16 to reuse graphs.
-  Qwen3.8-27B DFlash2 instead uses a measured table and admits four active requests at a time.
+- **Measure both sides of a kernel switch.** On gfx1151, the ninth Qwen4 row cost
+  5 ms more than stopping at eight. [Interpolate between measured widths](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/generation/qwen4_exp_request_drafts.py),
+  including both eight and nine, rather than fitting one slope. Above 16 rows Qwen4
+  considers multiples of eight for graph reuse, plus the last available width.
+- **Time a whole draft cycle.** Reprice batched drafts for each candidate group size.
+  [Eight DFlash2 blocks](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/generation/qwen4_dflash2.py) took 10.7 ms to propose but added 16.2 ms beyond verification
+  once the head read accepted tokens. [Better estimates](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-31-qwen4-draft-prices-H6cH78UwqZuq.md) barely changed throughput:
+  at eight requests over HTTP, code rose from 235.6 to 236.5 tok/s and prose fell
+  from 178.6 to 177.0.
 - **Batch the drafter's independent work too.** [Qwen4 DFlash2](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-dflash2-blocks-together-0ppSNSPMR7fx.md)
   shares normalization, projections and feed-forward layers but keeps attention, rotation,
   convolution and selection per request. Eight blocks took 12.2 instead of 42.2 ms, yet
@@ -127,7 +137,7 @@ first-token latency rose from 0.4 to 0.9 s.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-dflash2-blocks-together-0ppSNSPMR7fx.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/speculative/draft_policy.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/generation/qwen4_exp_request_drafts.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/speculative/dflash2_shared.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/generation/qwen35_gguf_dflash2.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/reference/DRAFTING.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-wide-shared-checks-Vwd8se6YjsAq.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-nemochonk-one-shared-check-uz7RxMBoSZA7.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-qwen4-who-drafts-beside-others-959R2cuYA9OQ.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-qwen4-requests-draft-in-shared-cycles-Y6T0irYlWCB6.md>), [Citation 11](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-qwen4-check-of-several-requests-YxLReCVYCHXg.md>), [Citation 12](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-qwen4-full-check-MAXsFF8YTtC0.md>), [Citation 13](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-27b-dflash2-against-mtp-1-to-8-requests-5zPfphSkPmKk.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/speculative/draft_policy.py>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/generation/qwen4_exp_request_drafts.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/generation/qwen4_dflash2.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-31-qwen4-draft-prices-H6cH78UwqZuq.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-dflash2-blocks-together-0ppSNSPMR7fx.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/speculative/draft_policy.py>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/generation/qwen4_exp_request_drafts.py>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/speculative/dflash2_shared.py>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/generation/qwen35_gguf_dflash2.py>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/reference/DRAFTING.md>), [Citation 11](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-wide-shared-checks-Vwd8se6YjsAq.md>), [Citation 12](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-nemochonk-one-shared-check-uz7RxMBoSZA7.md>), [Citation 13](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-qwen4-who-drafts-beside-others-959R2cuYA9OQ.md>), [Citation 14](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-qwen4-requests-draft-in-shared-cycles-Y6T0irYlWCB6.md>), [Citation 15](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-qwen4-check-of-several-requests-YxLReCVYCHXg.md>), [Citation 16](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-qwen4-full-check-MAXsFF8YTtC0.md>), [Citation 17](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-27b-dflash2-against-mtp-1-to-8-requests-5zPfphSkPmKk.md>)
 
 ## Related techniques
 
@@ -139,5 +149,6 @@ first-token latency rose from 0.4 to 0.9 s.
 - [Defer recurrent state writes with a ring of rank-one updates](<../linear-attention-ssm/deferred-recurrent-state-writes.md>)
 - [Combining context-lookup drafts with a model drafter](<./hybrid-lookup-plus-model-drafter.md>)
 - [Choosing a drafter and depth by workload and concurrency](<./drafter-choice-and-draft-depth.md>)
+- [Batched resident MTP with paged KV, per-slot draft state, and hidden+MTP-KV prefix checkpoints](<./batched-resident-mtp-paged-state.md>)
 
 <!-- END GENERATED REFERENCES -->

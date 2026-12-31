@@ -93,6 +93,9 @@ lineage:
     - Siphon contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-sure-copies-only-2hdAcEDkm5Qj.md
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-laguna-seven-token-copies-eln6xlRWuWJu.md
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/docs/reference/DRAFTING.md
     - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/reference/DRAFTING.md
     - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-long-copies-xFjYHeRLz8p6.md
     - https://arxiv.org/abs/2411.04975
@@ -196,9 +199,10 @@ shared n-gram corpus.
 
 Use match length to decide when a copy can replace a neural draft. On NemoChonk Nano,
 81 of 83 seven-token copies after matches of at least 24 tokens were fully correct.
-Shorter matches averaged only 2.7 correct tokens. hipEngine normally caps those copies at
-four and checks the first token against the MTP prediction when available. The 27B DFlash2
-and Laguna trials required long matches.
+Shorter matches averaged only 2.7 correct tokens. A strong model drafter may do better
+than a short copy. In a [single-request JSON edit](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-sure-copies-only-2hdAcEDkm5Qj.md), copying four tokens after 12–23
+matching tokens raised the number of checks from 29 to 37 on Qwen4 and 38 on Gemma.
+Requiring 24 matching tokens restored 29 checks on both (one run per arm).
 
 The [provider](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/reference/DRAFTING.md)
 determines how to resume. A stateful head must ingest accepted copies with the corresponding
@@ -224,7 +228,8 @@ Two tests showed little or no gain:
 
 - **Laguna S 2.1 with DFlash.** A [separate copy prototype](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-laguna-copy-RrjObdFyCT4D.md)
   took 103.453 s on 26 prompts against 104.409 s for DFlash alone. Plain decoding took
-  72.728 s. Most of the saving came from four prompts that repeat code.
+  72.728 s. The [seven-token policy](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-laguna-seven-token-copies-eln6xlRWuWJu.md) cut checks from 49 to 41 on the four code
+  repetitions. No copy fired on the other 22 prompts.
 - **Glimmer on a W7900.** A four-token cap prevented short matches from replacing longer
   drafts. Letting copies fill the planned depth restored [63 copy checks instead of 39](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md#integrate-the-shared-draft-policy).
   The wall-time differences stayed below the 0.30% measurement threshold.
@@ -272,7 +277,7 @@ Two tests showed little or no gain:
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/reference/DRAFTING.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-long-copies-xFjYHeRLz8p6.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/reference/DRAFTING.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-copied-drafts-L3zN9ulzz7mD.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen-copied-drafts-7KjeVIcDaIyw.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4exp-copied-drafts-k7Rw2mXc9QeT.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-muse-copies-full-block-h2Vt6QzRf4Kc.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-laguna-27b-dflash-copies-z6Bf2XsLp9Hu.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-laguna-copy-RrjObdFyCT4D.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-sure-copies-only-2hdAcEDkm5Qj.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-laguna-seven-token-copies-eln6xlRWuWJu.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/docs/reference/DRAFTING.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/reference/DRAFTING.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-long-copies-xFjYHeRLz8p6.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/reference/DRAFTING.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-copied-drafts-L3zN9ulzz7mD.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen-copied-drafts-7KjeVIcDaIyw.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4exp-copied-drafts-k7Rw2mXc9QeT.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-muse-copies-full-block-h2Vt6QzRf4Kc.md>), [Citation 11](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-laguna-27b-dflash-copies-z6Bf2XsLp9Hu.md>), [Citation 12](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-laguna-copy-RrjObdFyCT4D.md>), [Citation 13](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md>)
 - [SuffixDecoding: Extreme Speculative Decoding for Emerging AI Applications](<https://arxiv.org/abs/2411.04975>)
 - [Hybrid Verified Decoding: Learning to Allocate Verification in Speculative Decoding](<https://arxiv.org/abs/2606.01019>)
 - [AgSpec: Pushing the Limits of Retrieval-Based Speculative Decoding in Coding Agent Pipelines](<https://arxiv.org/abs/2610.01108>)

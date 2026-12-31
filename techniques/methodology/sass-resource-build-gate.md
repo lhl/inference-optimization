@@ -4,19 +4,23 @@ name: Zero-spill / register build gate before timing
 category: methodology
 secondary_categories:
   - low-level-gpu
-summary: Fail any kernel candidate whose ptxas report shows a stack frame or spills, warn on
-  register growth over the reference compiler, and inspect cuobjdump/nvdisasm output, before
-  spending a timing run, because local-memory slowdowns produce no compiler error.
+summary: >-
+  Check the compiled kernel for each dispatched shape before timing it. Flag register
+  growth, inspect private memory use and reject spills or stack frames that would
+  prevent the intended replay path from running.
 hardware:
+  - Radeon 8060S (gfx1151)
   - RTX 5090 (sm_120a)
   - H200 (sm_90a)
   - any CUDA GPU
 hardware_features:
+  - AMDGPU private segment size
   - ptxas -v resource usage (registers, smem, stack frame, spill stores/loads)
   - cuobjdump -sass
   - nvdisasm control-flow and register-liveness views
 model_features: []
 models:
+  - Qwen3.8-Flash-Next UD-Q4_K_XL
   - Qwen3.5-9B / Qwen3.8 kernel corpus (pocket-engine)
   - Muse Spark Open 816B-A42B NVFP4
 bottleneck: other
@@ -45,12 +49,19 @@ projects:
     date: 2026-11-03
     result: "examples: FP32 scratch interleave 24 B stack/31 LDL/41 STL; WST128 168 regs/16 B stack;
       19th-warp credit publisher 96-112 B stack; compact WGS loop 592 B stack/2468 LDL"
+  - project: hipengine
+    status: default
+    date: 2026-12-30
+    result: >-
+      Flash-Next on gfx1151: the eight-row fused mixer took 273 us with scratch,
+      53 us after splitting the rows and redistributing the rank tail, 66 us unfused.
 lineage:
   origin: Spill/register inspection with ptxas -v, cuobjdump and nvdisasm is standard NVIDIA toolchain
     practice. SASS Lab's hard gate was built because NVIDIA's cuda-oxide (Rust to PTX via LLVM)
     silently sends unrolled-loop and closure misses to local memory; the Muse suggestion came from a
     @gpusteve thread on build-inspection tools.
   credit:
+    - shisa-ai/hipEngine contributors
     - NVIDIA cuda-rust / cuda-oxide team
     - the project team
     - SASS Lab session (Claude)
@@ -58,6 +69,9 @@ lineage:
     - "@gauravisnotme"
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/tests/test_gpu_few_row_kernels_fit_registers.py
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-mixer-registers-k2560-usGKbI9E8zid.md
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/docs/OPTIMIZATION.md
     - https://github.com/NVIDIA/cuda-rust
     - https://github.com/wafer-ai/gpu-perf-engineering-resources
     - https://rust-gpu.github.io/
@@ -127,6 +141,16 @@ path) and for kernels near the register limit, where small source edits flip the
 
 **Muse decode layer examples (Nov 2-3, 2026).** Interleaved FP32 scratch tiles (24 B stack, 31 LDL, 41 STL), FP32 WST128 attention (168 registers, 8-16 B stack), disjoint per-CTA split contributions (96 B stack), two physical WGS groups (168 registers, 32 B stack, 86 LDL), a 19th credit-publishing warp (96-112 B stack, 57-254 LDL/STL) and a compact-segment PTX WGS loop (592 B stack, 2468 LDL, 256 wait0) were all excluded before GPU time.
 
+**Test the larger geometry too.** The [Flash-Next mixer](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-mixer-registers-k2560-usGKbI9E8zid.md) fit at one row but used
+scratch from two rows on at width 2,560 and rank 320. Spreading the last 64 values
+across the wave and decoding weights again for the second four rows cut the eight-row
+kernel from 273 to 53 µs. Keeping the weights live had cost more than decoding twice.
+
+On AMD, [check every compiled variant](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/tests/test_gpu_few_row_kernels_fit_registers.py) for private segment bytes. Nonzero scratch
+rules out hipEngine's retained PM4 replay. Inspect the instructions to distinguish
+spills from other private storage. Even with zero scratch, higher register use can
+reduce the number of resident waves.
+
 ## Tradeoffs and pitfalls
 
 - **cuobjdump's LOCAL 0 does not mean no spills.** In the Muse WS build the resource summary read LOCAL 0 while ptxas
@@ -149,6 +173,7 @@ path) and for kernels near the register limit, where small source edits flip the
 
 ## References
 
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/tests/test_gpu_few_row_kernels_fit_registers.py>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-mixer-registers-k2560-usGKbI9E8zid.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/docs/OPTIMIZATION.md>)
 - [NVIDIA/cuda-rust](<https://github.com/NVIDIA/cuda-rust>)
 - [wafer-ai/gpu-perf-engineering-resources](<https://github.com/wafer-ai/gpu-perf-engineering-resources>)
 - [Rust GPU](<https://rust-gpu.github.io/>)

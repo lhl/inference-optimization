@@ -82,6 +82,8 @@ lineage:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/generation/nemochonk.py
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/docs/MTP-SERVING.md
     - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-nemochonk-one-shared-check-uz7RxMBoSZA7.md
     - https://github.com/shisa-ai/hipEngine/commit/f9189fa8fb
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-gfx1151-moe-one-slot-mtp-n7t7Gk1nOR9E.md
@@ -106,11 +108,17 @@ As more requests share a batch, ordinary decoding already spreads weight reads o
 tokens. Extra draft rows must earn back their cost at that batch width.
 
 A common depth keeps rows together but can force another weight pass. Three requests with
-three drafts each need twelve rows including their roots. NemoChonk's eight-row verifier
+three drafts each need twelve rows including their roots. NemoChonk Nano's eight-row verifier
 instead reserves the three roots and [shares the remaining rows](<./shared-verify-rows-across-requests.md>)
 according to predicted acceptance.
 
 ## How it works
+
+Count occupied slots to decide [whether automatic drafting should pause](<./batched-resident-mtp-paged-state.md>).
+Count only the requests actually drafting to set depth. In [NemoChonk](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/generation/nemochonk.py),
+when every head reports confidence, the shared check can give requests different
+numbers of rows. Otherwise, three or more adaptive drafters share depth one for
+that check. A pinned depth disables this shortcut.
 
 The earlier fixed-width controller used these rules when all requests had to draft at the same depth:
 
@@ -183,7 +191,7 @@ All-accepted widths 4-7 stayed at 1.185 / 1.124 / 1.138 / 1.038x AR, and AR/MTP 
 - **Retest admission after changing the verifier.** An earlier direct test at three requests
   favored plain decoding on Nano (103.0 versus 74.5 tok/s). With [one shared pass](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-nemochonk-one-shared-check-uz7RxMBoSZA7.md),
   steady prose at three favored drafting (98.4 versus 90.7); four did not (104.1 versus
-  106.0). The automatic limit rose to three. These were different workloads.
+  106.0). Nano's automatic limit rose to three. These were different workloads.
 - **Test near ties.** In the [two-request comparison](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-nemochonk-two-unasked-drafts-served-HZMG3ujCARsq.md),
   Flash changed text in two of ten paired runs. Nano matched in all ten.
 - **Synchronization trades per-row latency for batch shape.** A row that has drained its pending tokens waits for the others before the next cycle. That avoids solo tail cycles and keeps shared weight passes batched, but a short row can wait behind a slower row.
@@ -195,7 +203,7 @@ All-accepted widths 4-7 stayed at 1.185 / 1.124 / 1.138 / 1.038x AR, and AR/MTP 
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-nemochonk-one-shared-check-uz7RxMBoSZA7.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/commit/f9189fa8fb>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-gfx1151-moe-one-slot-mtp-n7t7Gk1nOR9E.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/generation/nemochonk.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/tests/test_unit_nemochonk.py>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/tests/test_gpu_nemochonk.py>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-28-gfx1151-mtp-capacity-limit-bRFcW8OruXsx.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-spill-depth-dMI2wJaQP2ov.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-nemochonk-adaptive-depth-Cx514deUrCOY.md>), [Citation 11](<https://github.com/shisa-ai/hipEngine/commit/958e1f4e61>), [Citation 12](<https://github.com/shisa-ai/hipEngine/commit/76e8266f1a>), [Citation 13](<https://github.com/shisa-ai/hipEngine/commit/1421c54c23>), [Citation 14](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-draft-probability-WZ4PjTwUvRZZ.md>), [Citation 15](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-nemochonk-two-unasked-drafts-served-HZMG3ujCARsq.md>), [Citation 16](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-unasked-drafts-w8Jd5TnGq3Ra.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/generation/nemochonk.py>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/docs/MTP-SERVING.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-nemochonk-one-shared-check-uz7RxMBoSZA7.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/commit/f9189fa8fb>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-gfx1151-moe-one-slot-mtp-n7t7Gk1nOR9E.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/generation/nemochonk.py>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/tests/test_unit_nemochonk.py>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/tests/test_gpu_nemochonk.py>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-28-gfx1151-mtp-capacity-limit-bRFcW8OruXsx.md>), [Citation 11](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-spill-depth-dMI2wJaQP2ov.md>), [Citation 12](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-nemochonk-adaptive-depth-Cx514deUrCOY.md>), [Citation 13](<https://github.com/shisa-ai/hipEngine/commit/958e1f4e61>), [Citation 14](<https://github.com/shisa-ai/hipEngine/commit/76e8266f1a>), [Citation 15](<https://github.com/shisa-ai/hipEngine/commit/1421c54c23>), [Citation 16](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-draft-probability-WZ4PjTwUvRZZ.md>), [Citation 17](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-nemochonk-two-unasked-drafts-served-HZMG3ujCARsq.md>), [Citation 18](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-unasked-drafts-w8Jd5TnGq3Ra.md>)
 
 ## Related techniques
 

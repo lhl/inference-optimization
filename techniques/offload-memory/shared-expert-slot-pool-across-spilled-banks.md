@@ -54,6 +54,10 @@ lineage:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/commit/4b68c13fcb
+    - https://github.com/shisa-ai/hipEngine/commit/58c9fb06d2
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/runtime/nemochonk_residency.py
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-nemochonk-vision-memory-reserve-uv3f4PlYAHZe.md
     - https://github.com/shisa-ai/hipEngine
     - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/nemochonk_residency.py
     - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK.md
@@ -85,6 +89,11 @@ miss counts differed by a factor of 12 across layers.
   [sorted path](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/nemochonk_residency.py)
   for prompts over 64 tokens reads hits from VRAM and misses from host memory without
   promoting the whole prompt. On streams other than zero it uses the original bank.
+
+- **Reclaim a bank for occasional workspace.** A [fixed vision reserve](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-nemochonk-vision-memory-reserve-uv3f4PlYAHZe.md) pushed
+  two more banks to the host even for text-only requests. Instead, when an allocation
+  needs space, check the host budget and move one resident bank into the shared pool.
+  [One spill](https://github.com/shisa-ai/hipEngine/commit/4b68c13fcb) let Nano process 896×896 and 1,540×1,540 images with MTP on W7900.
 
 ## Why it fits the hardware and the model
 
@@ -120,6 +129,10 @@ These times include both changes:
 
 ## Tradeoffs and pitfalls
 
+[Publish all replacement pointers](https://github.com/shisa-ai/hipEngine/commit/58c9fb06d2) after the host copy succeeds and before freeing
+any old allocation. Otherwise a failed free can leave a bank pointing at partly freed
+storage. Invalidate incomplete slot mappings before retrying promotion.
+
 A busy layer can evict every cached expert of another layer. Per-layer miss counts
 show which layers gain slots and which lose them. The first-token comparison starts
 at 65 tokens, just above the switch to sorted dispatch.
@@ -128,7 +141,7 @@ at 65 tokens, just above the switch to sorted dispatch.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/nemochonk_residency.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-shared-pool-14G2qXBnbbKQ.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/6713a5d3e1>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/commit/4b68c13fcb>), [Citation 2](<https://github.com/shisa-ai/hipEngine/commit/58c9fb06d2>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/runtime/nemochonk_residency.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-nemochonk-vision-memory-reserve-uv3f4PlYAHZe.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/nemochonk_residency.py>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-shared-pool-14G2qXBnbbKQ.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/commit/6713a5d3e1>)
 
 ## Related techniques
 

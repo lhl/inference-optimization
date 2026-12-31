@@ -63,6 +63,7 @@ lineage:
     - AMD aqlprofile / ROCr public interfaces
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/commit/fa65545ea1
     - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-29-glimmer-retained-h2QCITbfPnv9.md
     - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-glimmer-retained-draft-pm4-cmEX3cenAmuK.md
     - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-glimmer-retained-draft-hip-6JMW1ugUYMMs.md
@@ -130,6 +131,10 @@ A direct-AQL oracle that emits one architected AQL dispatch per node is slower t
 
 ## Tradeoffs and pitfalls
 
+- **Check queue space in packets, not graph nodes.** [Qwen4 verification graphs](https://github.com/shisa-ai/hipEngine/commit/fa65545ea1)
+  had 4,205–4,815 nodes on a 4,096-slot queue. One indirect-buffer packet still fits.
+  Check capacity before direct AQL submission, not when instantiating the graph for
+  either path.
 - **Count future replays.** For [Glimmer's INT8 verification tree](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-29-glimmer-retained-h2QCITbfPnv9.md)
   on W7900, setup cost 82.3 ms and each replay saved 0.325 ms. The first 256 HIP launches
   filter out short-lived graphs. They do not repay setup: the graph still needs about 254
@@ -148,7 +153,7 @@ A direct-AQL oracle that emits one architected AQL dispatch per node is slower t
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-29-glimmer-retained-h2QCITbfPnv9.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-glimmer-retained-draft-pm4-cmEX3cenAmuK.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-glimmer-retained-draft-hip-6JMW1ugUYMMs.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/runtime/muse_glimmer.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/PM4.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-qwen4-gfx1100-replay-restored-9g2af89eCXRF.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-check-replay-ihQTr9oPWOOs.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-replay-overlap-ltNhGCZ2U3Sn.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/commit/5320ddac03>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/commit/fa65545ea1>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-29-glimmer-retained-h2QCITbfPnv9.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-glimmer-retained-draft-pm4-cmEX3cenAmuK.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-glimmer-retained-draft-hip-6JMW1ugUYMMs.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/runtime/muse_glimmer.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/reference/PM4.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-qwen4-gfx1100-replay-restored-9g2af89eCXRF.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-check-replay-ihQTr9oPWOOs.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-replay-overlap-ltNhGCZ2U3Sn.md>), [Citation 11](<https://github.com/shisa-ai/hipEngine/commit/5320ddac03>)
 
 ## Related techniques
 

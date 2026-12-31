@@ -85,6 +85,8 @@ lineage:
     - "SGLang #46190 author(s)"
   confidence: medium
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-mtp-thresholds-92fr5gZ8ox10.md
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-gemma4-mtp-thresholds-R1LLgFzLBpPF.md
     - https://arxiv.org/abs/2607.14647
     - https://github.com/deepseek-ai/DeepInfer/blob/main/doc/inference_deployment_qa.md
     - https://github.com/sgl-project/sglang/pull/46190
@@ -170,9 +172,9 @@ to eight rows. The table describes the earlier experiment.
 
 ### MTP depth from draft probability
 
-hipEngine uses one rule for the MTP heads of these five models on a Radeon 8060S. It keeps drafting while
+In the initial Radeon 8060S tests, hipEngine kept drafting while
 the product of the head's probabilities is at least the first threshold, up to five drafts.
-A draft that takes the product below the second threshold is not checked. All tests used
+It dropped the draft that took the product below the second threshold. All tests used
 greedy decoding with one request.
 
 | Model | Thresholds | Test | Fixed depth (tok/s) | Probability rule (tok/s) |
@@ -191,8 +193,11 @@ The probability tracked acceptance on Flash. Over 2,974 drafts, those below 0.2 
 11% of the time and those above 0.97 were right 97% of the time. NemoChonk's greedy tokens
 matched in every run. Qwen4's could differ because each check width rounds differently.
 
-Qwen4 estimates the probability from the best score in each vocabulary block, which the
-argmax already computes. This needs no second pass and slightly overestimates the result.
+**Calibrate against accepted chains.** [Qwen4](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-mtp-thresholds-92fr5gZ8ox10.md) estimated confidence from vocabulary
+block maxima. Only 47% of chains scored at 0.85 were correct. A full softmax closed
+less than half the gap. Qwen4 and Flash-Next raised the two thresholds to 0.8 / 0.6;
+[Gemma](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-gemma4-mtp-thresholds-R1LLgFzLBpPF.md) used 0.85 / 0.7. Tune both against time per emitted token. The Qwen4 retest
+estimated time from measured cycle costs; Gemma timed alternating runs directly.
 
 ### Earlier measurements
 
@@ -226,10 +231,10 @@ prose, not that it beats the best fixed k for either.
 
 ## References
 
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-mtp-thresholds-92fr5gZ8ox10.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-gemma4-mtp-thresholds-R1LLgFzLBpPF.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-dflash2-verify-width-77b9PWuQNGPr.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-draft-confidence-width-91ABlvAL5Lvb.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/commit/38a8072fc7>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-draft-probability-WZ4PjTwUvRZZ.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4exp-draft-confidence-p3Hn8vZs5LyB.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-gemma4-copies-and-confidence-m5Xr3KpWb8Yd.md>)
 - [D-cut: Adaptive Verification Depth Pruning for Batched Speculative Decoding](<https://arxiv.org/abs/2607.14647>)
 - [deepseek-ai/DeepInfer](<https://github.com/deepseek-ai/DeepInfer/blob/main/doc/inference_deployment_qa.md>)
 - [\[Feat\] spec: confidence-scheduled compact verify for DFLASH](<https://github.com/sgl-project/sglang/pull/46190>)
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-23-dflash2-verify-width-77b9PWuQNGPr.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-draft-confidence-width-91ABlvAL5Lvb.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/commit/38a8072fc7>), [Citation 4](<https://github.com/shisa-ai/hipEngine/commit/3cd1d3f46>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-nemochonk-draft-probability-WZ4PjTwUvRZZ.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4exp-draft-confidence-p3Hn8vZs5LyB.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-gemma4-copies-and-confidence-m5Xr3KpWb8Yd.md>)
 
 ## Related techniques
 
