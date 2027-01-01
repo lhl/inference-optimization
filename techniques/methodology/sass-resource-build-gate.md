@@ -9,6 +9,7 @@ summary: >-
   stack frames, which slow a kernel without any compiler error, and flag register growth.
   On AMD, scratch memory can also rule out retained graph replay.
 hardware:
+  - Radeon Pro W7900 (gfx1100)
   - Radeon 8060S (gfx1151)
   - RTX 5090 (sm_120a)
   - H200 (sm_90a)
@@ -20,6 +21,7 @@ hardware_features:
   - nvdisasm control-flow and register-liveness views
 model_features: []
 models:
+  - NemoChonk Nano 95B-A7B
   - Qwen3.8-Flash-Next UD-Q4_K_XL
   - Qwen3.5-9B / Qwen3.8 kernel corpus (pocket-engine)
   - Muse Spark Open 816B-A42B NVFP4
@@ -55,6 +57,13 @@ projects:
     result: >-
       Flash-Next on gfx1151: the eight-row fused mixer took 273 us with scratch,
       53 us after splitting the rows and redistributing the rank tail, 66 us unfused.
+  - project: hipengine
+    status: default
+    date: 2027-01-01
+    result: >-
+      NemoChonk Nano on W7900, full card, 13 banks in RAM and 3,576 slots in both
+      runs: eliminating scratch raised plain decode from 91.0 to 106.5 tok/s and
+      MTP from 127.5 to 140.9 (four chats × 96 tokens, median of three rounds).
 lineage:
   origin: Spill/register inspection with ptxas -v, cuobjdump and nvdisasm is standard NVIDIA toolchain
     practice. SASS Lab's hard gate was built because NVIDIA's cuda-oxide (Rust to PTX via LLVM)
@@ -69,6 +78,9 @@ lineage:
     - "@gauravisnotme"
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-nemochonk-join-scratch-KW8jzx7UuYxr.md
+    - https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/tests/test_gpu_nemochonk_residency.py
+    - https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/kernels/hip_gfx1151/nemochonk.hip
     - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/tests/test_gpu_few_row_kernels_fit_registers.py
     - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-mixer-registers-k2560-usGKbI9E8zid.md
     - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/docs/OPTIMIZATION.md
@@ -151,6 +163,14 @@ rules out hipEngine's retained PM4 replay. Inspect the instructions to distingui
 spills from other private storage. Even with zero scratch, higher register use can
 reduce the number of resident waves.
 
+**Time the gaps around a launch.** On W7900, variable indices in [NemoChonk's expert
+merge](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/kernels/hip_gfx1151/nemochonk.hip) made the compiler allocate 272 bytes of scratch. The runtime paused the queue for
+about 110 µs before and 70 µs after each launch, once per offloaded block. Unrolling
+the loops made the indices constant and kept the sums in registers without changing
+addition order. The [regression test](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/tests/test_gpu_nemochonk_residency.py) checks `private_segment_size` in the compiled
+kernels. Use the [full-card comparison](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-nemochonk-join-scratch-KW8jzx7UuYxr.md) to isolate the fix: the 23.6 GiB runs also
+changed the number of offloaded banks and cache slots.
+
 ## Tradeoffs and pitfalls
 
 - **cuobjdump's LOCAL 0 does not mean no spills.** In the Muse WS build the resource summary read LOCAL 0 while ptxas
@@ -173,7 +193,7 @@ reduce the number of resident waves.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/tests/test_gpu_few_row_kernels_fit_registers.py>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-mixer-registers-k2560-usGKbI9E8zid.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/docs/OPTIMIZATION.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-nemochonk-join-scratch-KW8jzx7UuYxr.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/tests/test_gpu_nemochonk_residency.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/kernels/hip_gfx1151/nemochonk.hip>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/tests/test_gpu_few_row_kernels_fit_registers.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-mixer-registers-k2560-usGKbI9E8zid.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/docs/OPTIMIZATION.md>)
 - [NVIDIA/cuda-rust](<https://github.com/NVIDIA/cuda-rust>)
 - [wafer-ai/gpu-perf-engineering-resources](<https://github.com/wafer-ai/gpu-perf-engineering-resources>)
 - [Rust GPU](<https://rust-gpu.github.io/>)

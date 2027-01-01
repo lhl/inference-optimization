@@ -61,7 +61,8 @@ lineage:
   source_urls:
     - https://github.com/shisa-ai/hipEngine/commit/3d8d5e0c09
     - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-qwen4-layer-graphs-off-S2QORrxAQ8mk.md
-    - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-flash-next-recordings-tpSwg9zpNg9Q.md
+    - https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-flash-next-check-graphs-EGhnS5DVFkZR.md
+    - https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-flash-next-recordings-tpSwg9zpNg9Q.md
     - https://github.com/shisa-ai/hipEngine
     - https://github.com/shisa-ai/hipEngine/blob/8a564e5e6dbd18ed1e1fb29ef4258744da092603/hipengine/runtime/qwen4_exp_step_replay.py
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/EXPERIMENTS.md
@@ -93,8 +94,15 @@ common widths up to eight rows at startup and waited for 16 uses of other shapes
 
 **Time the fallback too.** [Qwen4](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-qwen4-layer-graphs-off-S2QORrxAQ8mk.md) stopped recording individual layers where it could
 record whole passes. At eight rows the first pass fell from 85 to 26 ms and later
-passes from 27 to 26 ms. [Flash-Next](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-flash-next-recordings-tpSwg9zpNg9Q.md) kept recordings for plain steps but not
-verification: at 16 rows, replay took 104.5 ms versus 101.8 ms for individual launches.
+passes from 27 to 26 ms.
+
+**Budget each verification width separately.** [Flash-Next on gfx1151](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-flash-next-check-graphs-EGhnS5DVFkZR.md) often checked
+a different number of drafts each pass. Capturing every layer at a new width took
+240–400 ms to launch a check versus 17 ms at a known width. Disabling layer graphs
+only for checks raised MTP throughput from 49.0 to 68.4 tok/s on four concurrent
+code requests with 96 output tokens each. Plain steps kept their layer graphs in
+this test. A [later comparison](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-flash-next-recordings-tpSwg9zpNg9Q.md) replaced those with whole-step recordings but left
+checks unrecorded: at 16 rows, replay took 104.5 ms versus 101.8 ms for individual launches.
 
 ## Why it fits the hardware and the model
 
@@ -139,7 +147,7 @@ All 12 warm pairs improved and all 20 timing pairs matched greedy IDs. The initi
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/commit/3d8d5e0c09>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-qwen4-layer-graphs-off-S2QORrxAQ8mk.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-flash-next-recordings-tpSwg9zpNg9Q.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/8a564e5e6dbd18ed1e1fb29ef4258744da092603/hipengine/runtime/qwen4_exp_step_replay.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/EXPERIMENTS.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/commit/3d8d5e0c09>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-qwen4-layer-graphs-off-S2QORrxAQ8mk.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-flash-next-check-graphs-EGhnS5DVFkZR.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-flash-next-recordings-tpSwg9zpNg9Q.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/8a564e5e6dbd18ed1e1fb29ef4258744da092603/hipengine/runtime/qwen4_exp_step_replay.py>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/EXPERIMENTS.md>)
 
 ## Related techniques
 

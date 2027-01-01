@@ -5,14 +5,12 @@ category: hardware-os
 secondary_categories:
   - offload-memory
   - serving-system
-summary: "On consumer Radeons under ROCm, an engine that keeps experts in host RAM and maps GPU
-  queues can stall or reset for host-side reasons: the kernel suspends the GPU queues while it
-  reclaims host pages pinned through a KFD userptr (verify timeouts, worked around with
-  HSA_USERPTR_FOR_PAGED_MEM=0 or GPU_PINNED_MIN_XFER_SIZE=1048576), large pinned allocations fail
-  with RAM free, a cgroup MemoryHigh counts the page cache the mapped experts live in, a desktop on
-  the same card gets its VRAM evicted, and about half of fresh starts read prompts 10-23% slower
-  until two queues are opened in order at start."
+summary: >-
+  Linux can move or swap host pages that ROCm calls pinned, suspending GPU queues.
+  Check queue eviction time and host memory pressure before diagnosing a kernel hang.
+  Allocate expert banks before reading the checkpoint into the file cache.
 hardware:
+  - Radeon Pro W7900 (gfx1100)
   - Radeon AI PRO R9700 (gfx1201)
   - RX 9070 XT (gfx1201)
   - RX 6800 (gfx1030)
@@ -28,6 +26,7 @@ hardware_features:
 model_features:
   - MoE routed experts held in pinned or mapped host RAM
 models:
+  - NemoChonk Nano 95B-A7B
   - Qwen3.8-Flash-Next (GSQ-RCO and Unsloth packs)
 bottleneck: host RAM
 related:
@@ -46,15 +45,26 @@ projects:
       1,980 vs 2,290 tok/s on an R9700), fixed with identical answers (0.2.1); verify timeouts on
       two R9700 (ROCm 7.2, #750) and an RX 6800 with --mmap-experts (ROCm 7.2.4, 31 GiB RAM, #920)
       cleared by one env var each"
+  - project: hipengine
+    status: default
+    date: 2027-01-01
+    result: >-
+      NemoChonk Nano on W7900 limited to 23.6 GiB, 24 banks in RAM, 62 GiB host RAM
+      with zram: allocating host banks first reduced load time from 78.6, 83.4 and
+      111.3 s to 54.8 s. Queues had been suspended for 48–72 s during loading.
 lineage:
   origin: "Strata maintainers and community reporters (issues #750, #920, #3480 in Niko1221/Strata);
     the env vars are ROCm runtime settings (HSA_USERPTR_FOR_PAGED_MEM in ROCr,
     GPU_PINNED_MIN_XFER_SIZE in the HIP runtime)."
   credit:
+    - shisa-ai/hipEngine contributors
     - Niko1221 and Strata contributors
     - "Strata community reporters (#750, #920, #3480)"
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-nemochonk-banks-swapped-out-cc10DaRUNeCg.md
+    - https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/kernels/hip_gfx1151/nemochonk.hip
+    - https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/runtime/nemochonk_residency.py
     - https://github.com/Niko1221/Strata
 ---
 
@@ -74,6 +84,14 @@ them before debugging its kernels.
   `HSA_USERPTR_FOR_PAGED_MEM=0` for paged host allocations (two R9700, ROCm 7.2, #750), and
   `GPU_PINNED_MIN_XFER_SIZE=1048576` with `--mmap-experts` (RX 6800, ROCm 7.2.4, 31 GiB RAM, #920). Neither is a
   default, and neither is known to matter on Windows or other ROCm versions. Change one at a time.
+- **Check KFD's `evicted_ms` during loading.** On [W7900](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-nemochonk-banks-swapped-out-cc10DaRUNeCg.md), page migration began
+  before swap activity. Allocate host expert banks before checkpoint reads fill the
+  file cache, so Linux has less work to do while the GPU waits.
+- **Exclude queue pauses from a CPU handoff timeout.** A suspended GPU can wake up
+  past a wall-clock deadline even when the CPU replied. [NemoChonk's polling loop](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/kernels/hip_gfx1151/nemochonk.hip)
+  caps the time charged per poll to approximate active wait time. The limit changed
+  from 1.5 s of wall time to 60 s of counted time. On timeout it sets a shared
+  [failure flag](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/runtime/nemochonk_residency.py). Check it before returning prompt or decode results.
 - **cgroup limits: `MemoryMax`, never `MemoryHigh`.** When the engine runs in a systemd unit, `MemoryHigh` counts the page
   cache that `--mmap-experts` reads from and throttles reclaim against it; `MemoryMax` is the limit to use.
 - **Large pinned allocations fail with RAM free.** Pinning the full expert arena can fail on ROCm even when RAM is free;
@@ -97,10 +115,9 @@ them before debugging its kernels.
 
 ## Why it fits the hardware and the model
 
-These all come from treating host RAM as an extension of VRAM on a desktop OS. NVIDIA's pinned memory is locked and
-never reclaimed under it; ROCm's KFD userptr path lets the kernel move the pages, and suspends the queues while it does.
-MoE offload makes it worse because the engine pins or maps far more memory than a dense model would, and a 64 GB
-desktop runs near its memory limit.
+MoE offload can put tens of gigabytes of expert weights in host memory. On the
+ROCm paths tested here, a GPU mapping does not guarantee that the underlying
+pages stay resident. Queue suspension can interrupt even a short CPU–GPU exchange.
 
 ## Results
 
@@ -110,6 +127,11 @@ desktop runs near its memory limit.
 | `HSA_USERPTR_FOR_PAGED_MEM=0` | two R9700, ROCm 7.2 (#750) | verify timeouts cleared |
 | `GPU_PINNED_MIN_XFER_SIZE=1048576` | RX 6800, ROCm 7.2.4, 31 GiB RAM, `--mmap-experts` (#920) | verify timeouts cleared |
 | `STRATA_ARENA_PIN_GIB=none` | Radeon 780M | shorter evictions, resets continued, 1-4% slower (not default) |
+
+hipEngine suspected swapping in the original failed benchmark but did not establish
+its cause. Forcing 2.4 GB of expert pages out every few seconds with `MADV_PAGEOUT`
+reproduced the timeout after four requests. With the revised waits, all 32 requests
+returned the expected tokens despite pauses of about 10 s.
 
 ## Tradeoffs and pitfalls
 
@@ -121,6 +143,7 @@ desktop runs near its memory limit.
 
 ## References
 
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-nemochonk-banks-swapped-out-cc10DaRUNeCg.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/kernels/hip_gfx1151/nemochonk.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/runtime/nemochonk_residency.py>)
 - [Niko1221/Strata](<https://github.com/Niko1221/Strata>)
 
 ## Related techniques

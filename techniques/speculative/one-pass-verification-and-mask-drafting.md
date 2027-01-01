@@ -46,7 +46,7 @@ lineage:
     - https://nvlabs.github.io/SoloSpec/
     - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/runtime/muse_glimmer.py
     - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/generation/muse_glimmer_solospec.py
-    - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md
+    - https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md
     - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/tests/test_live_muse_glimmer_solospec.py
     - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2026-12-31-glimmer-solospec-one-pass.md
     - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2026-12-31-glimmer-solospec-first-draft-row.md
@@ -78,10 +78,11 @@ one is accepted, so some of its predictions will already be obsolete.
 
 ## Results
 
-On [ten greedy chats](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md), the 224 MiB adapter used less GPU memory than a separate
-DFlash2 drafter. Its passes were shorter (82.5 versus 94.7 ms) but delivered only 2.28
-versus 4.43 tokens per pass. Compare equal output lengths: SoloSpec accepted longer
-runs near the start of an answer.
+On [ten greedy chats](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md), the 224 MiB adapter used less GPU memory than DFlash2.
+At 256 output tokens, SoloSpec reached 27.7 tok/s versus 46.8 for DFlash2. Its passes
+were shorter (82.5 versus 94.7 ms) but delivered only 2.28 versus 4.43 tokens each.
+Plain decoding reached 12.7 tok/s over **32 output tokens**. That shorter control
+cannot establish a matched speedup: SoloSpec accepted longer runs early in an answer.
 
 ## Tradeoffs and pitfalls
 
@@ -97,7 +98,7 @@ runs near the start of an answer.
 ## References
 
 - [NVIDIA Research](<https://nvlabs.github.io/SoloSpec/>)
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/runtime/muse_glimmer.py>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/generation/muse_glimmer_solospec.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/tests/test_live_muse_glimmer_solospec.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2026-12-31-glimmer-solospec-one-pass.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2026-12-31-glimmer-solospec-first-draft-row.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/runtime/muse_glimmer.py>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/generation/muse_glimmer_solospec.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/tests/test_live_muse_glimmer_solospec.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2026-12-31-glimmer-solospec-one-pass.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2026-12-31-glimmer-solospec-first-draft-row.md>)
 
 ## Related techniques
 

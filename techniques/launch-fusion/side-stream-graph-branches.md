@@ -6,12 +6,12 @@ secondary_categories:
   - moe
   - model-specific
   - methodology
-summary: Put work that only a later kernel reads (shared-expert slice, hyper-connection mixes,
-  indexer and compressor chain, a small-expert kernel) on a second stream captured as a parallel
-  branch of the CUDA graph, so the main stream's critical path gets shorter; it won on V100 and in
-  an H200 prefill layer, and lost in H200 decode where branches fight for SMs and each join breaks
-  the PDL chain.
+summary: >-
+  Run independent work on a second stream and join just before the first consumer.
+  Time both branches together: sharing compute units or memory bandwidth can erase
+  the overlap, and each join can delay the main stream.
 hardware:
+  - Radeon 8060S (gfx1151)
   - 8x V100-SXM2-32GB (sm_70)
   - H200 (sm_90a)
   - RTX 3090 (sm_86)
@@ -19,6 +19,7 @@ hardware:
   - sm_75
   - sm_120
 hardware_features:
+  - HIP streams synchronized by events
   - CUDA streams captured into a graph (fork/join with events)
   - parallel graph nodes
   - persistent CTAs with an atomic work queue
@@ -30,6 +31,7 @@ model_features:
   - MoE grouped GEMM with small experts
   - router and pooler weight streams
 models:
+  - Qwen4-35B-A3B UD-Q4_K_XL
   - DeepSeek-V4.1-Flash-1017
   - Muse Spark Open 816B-A42B NVFP4 (challenge decode_layer and prefill_layer)
   - Qwen3.8-Flash-Next (Strata)
@@ -68,6 +70,13 @@ projects:
     date: unknown
     result: bit-exact, on by default on sm_86; Strata's docs say it was A/B-measured on RTX 3060 and
       A4000 with larger gains on Turing, but no number reached our harvest
+  - project: hipengine
+    status: default
+    date: 2027-01-01
+    result: >-
+      Qwen4-35B on gfx1151, 4,096-token prompt: 1,028 ms on one stream, 1,012 ms
+      with the shared expert on a second stream, 1,005 ms with the recurrence gate
+      and coefficients also overlapped. Outputs matched bitwise.
 lineage:
   origin: Generic CUDA stream fork/join inside graph capture. The specific branches in Volta and dsx
     are original to those projects (commit messages and DESIGN.md by project contributors); the
@@ -75,6 +84,7 @@ lineage:
     router on a side stream; alygg77 measured the H200 decode losses; Strata (Niko1221) ships its
     own side-mixer branches.
   credit:
+    - shisa-ai/hipEngine contributors
     - project contributors (Volta Main, Volta Scout, dsx sessions)
     - Muse kernel team (Dev D, Dev 5 / Dev A, hj Codex loop)
     - alygg77 (okc-muse-spark-kernels)
@@ -82,6 +92,8 @@ lineage:
     - Niko1221 / @coldniko (Strata)
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-qwen4-side-queue-C2isFQq0RE6Y.md
+    - https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/runtime/side_queue.py
     - https://github.com/Niko1221/Strata
     - https://github.com/alygg77/okc-muse-spark-kernels
 ---
@@ -102,10 +114,10 @@ kernel already wants the whole machine and kernels are chained with PDL, it neve
 
 ## How it works
 
-The recipe is the same in every project:
+Use two events to order the streams. This also works [without graph capture](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/runtime/side_queue.py).
 
 1. Find work whose inputs are ready early and whose output is read late. Draw the dependency, not the program order.
-2. During capture, record an event on the main stream at the fork point, make the side stream wait on it, launch the
+2. Record an event on the main stream at the fork point, make the side stream wait on it, launch the
    branch on the side stream, record a second event at its end, and make the main stream wait on that event right
    before the consumer. Captured, this becomes a fork node and a join edge.
 3. Give the branch its own scratch buffers. Volta's `Gpu::set_side(true)` redirects every launch and memset issued
@@ -114,7 +126,10 @@ The recipe is the same in every project:
 4. Keep the join as late as possible. In Volta the main stream waits only before the indexer's scores, not at the
    start of attention.
 
-Branches that were tried:
+In [Qwen4 prefill](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-qwen4-side-queue-C2isFQq0RE6Y.md), the shared expert and its gate run alongside routing and routed
+experts. In the recurrent layer, the gate and coefficients run alongside the QKV
+projection. On gfx1151 these two overlaps cut a 4,096-token prompt from 1,028 to
+1,005 ms. The 970 ms result also changed expert selection and the attention gate.
 
 | Project | Branch on the side stream | Runs beside | Join point |
 |---|---|---|---|
@@ -212,6 +227,7 @@ to free SMs, was killed because v19o's overlap already filled the partial last w
 
 ## References
 
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-qwen4-side-queue-C2isFQq0RE6Y.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/runtime/side_queue.py>)
 - [Niko1221/Strata](<https://github.com/Niko1221/Strata>)
 - [alygg77/okc-muse-spark-kernels](<https://github.com/alygg77/okc-muse-spark-kernels>)
 

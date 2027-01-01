@@ -10,6 +10,7 @@ summary: A weight-streaming decode kernel that launches too few CTAs, or CTAs th
   kernels on RTX 3090 profiled at 64 CTAs for 82 SMs (hc_up_mix) and 0.41 waves at 22% DRAM
   (hc_down_inject), and the planned fix was smaller tiles or split-K so the grid covers every SM.
 hardware:
+  - Radeon Pro W7900 (gfx1100)
   - RTX 3090 (sm_86, 82 SMs)
 hardware_features:
   - 82 SMs
@@ -18,6 +19,7 @@ hardware_features:
 model_features:
   - "hyper-connections (HC x4 residual streams: hc_down_inject / hc_up_mix per layer)"
 models:
+  - NemoChonk Nano 95B-A7B
   - Qwen4-35B-A3B
 bottleneck: memory bandwidth
 related:
@@ -36,14 +38,25 @@ projects:
       SMs, 35.76% DRAM, 7.90 us; hc_down_inject + hc_up_mix 1.18 ms per step combined; Step 6B
       halved hc_up s_x smem, bundled with other changes (rust 11.36 / py 11.05 / prose 10.86
       ms/step); no isolated number"
+  - project: hipengine
+    status: default
+    date: 2027-01-01
+    result: >-
+      W7900, NemoChonk Nano: removing empty workgroups cut the combined time of
+      isolated low-bit products for one plain decode pass from 4.92 to 4.47 ms.
+      Most of the work overlapped routed experts. MTP throughput did not improve.
 lineage:
   origin: Standard occupancy / wave-count reasoning from ncu's Launch Statistics and Occupancy
     sections; no external source is cited in the q4x repo or transcript. The diagnosis on these
     kernels is original to q4x.
   credit:
+    - shisa-ai/hipEngine contributors
     - q4x agents for the project team (Antigravity session)
   confidence: medium
-  source_urls: []
+  source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-nemochonk-lowp-group-count-7SBH3dOe23hM.md
+    - https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/kernels/hip_gfx1151/nemochonk_lowp.py
+    - https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/kernels/hip_gfx1151/nemochonk_lowp.hip
 ---
 
 ## What it does
@@ -80,7 +93,7 @@ occupancy allows. These kernels run every layer of every decode step, which is h
 
 ## Results
 
-ncu on the test machine box (RTX 3090, CC 8.6), q4x Wave 4, Dec 5 2026:
+Nsight Compute on RTX 3090 (CC 8.6), q4x Wave 4, Dec 5 2026:
 
 | Kernel | Grid x block | Occupancy | DRAM throughput | Duration |
 |---|---|---|---|---|
@@ -107,6 +120,12 @@ idle, and two CTAs per token (192-512) put work on every SM and halve each CTA's
 
 ## Tradeoffs and pitfalls
 
+- **Count workgroups that do useful work.** On [W7900](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-nemochonk-lowp-group-count-7SBH3dOe23hM.md), `__gfx1100__` was defined
+  only during device compilation. The host counted one output per wave while the
+  [single-row kernel](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/kernels/hip_gfx1151/nemochonk_lowp.hip) computed two. Half the groups exited immediately. Pass the
+  same [build constant](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/kernels/hip_gfx1151/nemochonk_lowp.py) to both compilations. Clear the output before comparing
+  variants so stale values cannot hide missing work.
+
 - The harvest record described hc_up/hc_down as "64 CTAs with 42.5 KB shared memory, 1 CTA/SM". The ncu logs on the
   box do not match that exactly: hc_up_mix launches 64 CTAs but ncu reports a shared-memory limit of 2 CTAs/SM, and
   hc_down_inject launches 136 CTAs with 19.58 KB. Treat the 42.5 KB / 1 CTA/SM figure as unverified.
@@ -116,6 +135,10 @@ idle, and two CTAs per token (192-512) put work on every SM and halve each CTA's
   register or shared-memory limit. Raising the limit alone will not help.
 
 <!-- BEGIN GENERATED REFERENCES -->
+
+## References
+
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-nemochonk-lowp-group-count-7SBH3dOe23hM.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/kernels/hip_gfx1151/nemochonk_lowp.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/kernels/hip_gfx1151/nemochonk_lowp.hip>)
 
 ## Related techniques
 

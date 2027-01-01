@@ -13,9 +13,9 @@ hardware:
   - Radeon 8060S (gfx1151)
 hardware_features:
   - aligned global vector loads
-  - FP16 matrix operands
+  - FP16 and BF16 matrix operands
 model_features:
-  - dense Q8_0 projections with FP16 inputs
+  - dense Q8_0 projections with FP16 or BF16 inputs
 models:
   - Qwen4-35B-A3B UD-Q4_K_XL
   - Qwen3.6-35B-A3B UD-Q4_K_M
@@ -39,12 +39,13 @@ lineage:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-qwen36-row-pad-bound-2LSNLQZ2dr9b.md
     - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/kernels/hip_gfx1100/linear/f16_mirror.py
     - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/kernels/hip_gfx1100/quant/gguf_q8_0_register_tiles.hip
     - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/runtime/gguf_q8_raw.py
     - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/tests/test_gpu_gguf_q8_0_register_tiles.py
     - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-qwen4-row-pad-sR9PQ6x3o3VE.md
-    - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-qwen36-raw-q8-gfVaOquyHp4I.md
+    - https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-qwen36-raw-q8-gfVaOquyHp4I.md
 ---
 
 ## What it does
@@ -71,8 +72,12 @@ layout, not the [shared-memory bank layout](<./shared-memory-bank-conflict-avoid
 On [Qwen4-35B](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-qwen4-row-pad-sR9PQ6x3o3VE.md), changing the FP16 row stride from 4,096 to 4,160 elements cut a
 3,212-row projection with 2,048 outputs from 4.89 to 1.49 ms. The 4,096-token prompt
 fell from 1,289 to 1,089 ms (median of three), including removal of a redundant
-FP32 recurrence output. [Qwen3.6](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-qwen36-raw-q8-gfVaOquyHp4I.md) also changed weight layout and dispatch, so its
-whole-prompt result does not isolate padding.
+FP32 recurrence output.
+
+[Qwen3.6's isolated test](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-qwen36-row-pad-bound-2LSNLQZ2dr9b.md) kept the T16 kernel fixed and added 64 BF16 slots per
+row. With 4,096 random rows and 2,048 inputs, time fell from 3.20 to 2.30 ms for
+4,096 outputs but only from 0.74 to 0.72 ms for 1,024 outputs. This test measured
+time only. The [whole-prompt comparison](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-qwen36-raw-q8-gfVaOquyHp4I.md) also changed weight layout and dispatch.
 
 ## Tradeoffs and pitfalls
 
@@ -84,7 +89,7 @@ the projection saves. Include it in the comparison if the producer cannot write 
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/kernels/hip_gfx1100/linear/f16_mirror.py>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/kernels/hip_gfx1100/quant/gguf_q8_0_register_tiles.hip>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/runtime/gguf_q8_raw.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/tests/test_gpu_gguf_q8_0_register_tiles.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-qwen4-row-pad-sR9PQ6x3o3VE.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-qwen36-raw-q8-gfVaOquyHp4I.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-qwen36-row-pad-bound-2LSNLQZ2dr9b.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/kernels/hip_gfx1100/linear/f16_mirror.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/kernels/hip_gfx1100/quant/gguf_q8_0_register_tiles.hip>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/runtime/gguf_q8_raw.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/tests/test_gpu_gguf_q8_0_register_tiles.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-qwen4-row-pad-sR9PQ6x3o3VE.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-qwen36-raw-q8-gfVaOquyHp4I.md>)
 
 ## Related techniques
 
