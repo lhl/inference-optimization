@@ -26,6 +26,9 @@ model_features:
   - spilled banks in pinned host RAM
 bottleneck: VRAM capacity
 related:
+  - phase-aliased-vram-lending
+  - prefill-cpu-share-few-token-experts
+  - cpu-gpu-split-of-ram-resident-experts
   - tiered-expert-placement-vram-ram-nvme
   - adaptive-gpu-expert-cache
   - multi-precision-expert-pool-manifest
@@ -45,15 +48,28 @@ projects:
       tokens against ef80f7403f (includes an earlier change) 688/1,262/2,199/4,361 -> 221/630/1,288/2,516 ms.
       Pool invariants passed for 20/256/300/1,000 slots; 36/36 battery and 4/4 prefill digests
       were unchanged.
+  - project: hipengine
+    status: default
+    date: 2027-01-01
+    result: >-
+      W7900 with 12 GiB for experts, Ryzen 9 5950X, PCIe 4.0 x8: computing misses
+      on the CPU and promoting hot experts in the background instead of copying every
+      miss raised MTP decode from 44.3 to 84 tok/s (four chats × 96 outputs, two runs).
 lineage:
   origin: >-
     Measured in shisa-ai/hipEngine's NemoChonk gfx1100 residency work. It replaces per-bank
     expert caches with a shared device slot pool so spilled banks can use VRAM slots freed
     by other banks.
   credit:
+    - Tephra and Pyroclast contributors (CPU misses and background promotion)
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/runtime/nemochonk_residency.py
+    - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/docs/model-cards/MODEL-NEMOCHONK.md
+    - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-nemochonk-cpu-experts-OTKqk2Z11RAm.md
+    - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-nemochonk-lend-workspace-FRSxYeYSYBIu.md
+    - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-nemochonk-prompt-heat-E8T02xPCJ4SC.md
     - https://github.com/shisa-ai/hipEngine/commit/4b68c13fcb
     - https://github.com/shisa-ai/hipEngine/commit/58c9fb06d2
     - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/runtime/nemochonk_residency.py
@@ -77,18 +93,22 @@ miss counts differed by a factor of 12 across layers.
 ## How it works
 
 - **Share slots across layers.** Leave fully resident banks in place. For spilled
-  banks, a GPU kernel maps each `(bank, expert)` pair to a slot and evicts by recency
+  banks, the original GPU kernel maps each `(bank, expert)` pair to a slot and evicts by recency
   across banks. Order lookup, eviction, copies and reads on the same stream so a
   consumer cannot read a partially replaced slot.
 - **Reserve space for the cache.** If the banks exceed the VRAM budget by `D` bytes,
   moving only `D` bytes to the host leaves no room for slots. hipEngine targets `2D`
   bytes of whole banks, subject to host capacity. That leaves roughly `D` bytes for
   cached experts.
-- **Separate promotion from lookup.** Small routed batches can promote experts and rewrite
-  expert IDs to slot IDs. The
-  [sorted path](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/nemochonk_residency.py)
-  for prompts over 64 tokens reads hits from VRAM and misses from host memory without
-  promoting the whole prompt. On streams other than zero it uses the original bank.
+- **Serve a miss before deciding whether to cache it.** On the [CPU-assisted path](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/docs/model-cards/MODEL-NEMOCHONK.md),
+  the CPU computes misses for up to 64 tokens while the GPU handles hits. For decode,
+  [decay each expert's use count](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/runtime/nemochonk_residency.py) and copy at most two per block in the background.
+  Require a margin over the victim's count to avoid swapping near ties. [Seeding counts](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-nemochonk-prompt-heat-E8T02xPCJ4SC.md)
+  from the last 256 prompt tokens did not improve early decode.
+- **Lend only the slots a prompt needs.** Put temporary buffers at the end of the pool.
+  Invalidate just that suffix before writing it, then return empty slots to the cache.
+  With 12 GiB for experts, [sizing the loan](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-nemochonk-lend-workspace-FRSxYeYSYBIu.md) to a 500-token prompt rather than emptying
+  all 851 lendable slots raised the next 16 tokens from 55.9 to 63.5 tok/s (median of three).
 
 - **Reclaim a bank for occasional workspace.** A [fixed vision reserve](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-nemochonk-vision-memory-reserve-uv3f4PlYAHZe.md) pushed
   two more banks to the host even for text-only requests. Instead, when an allocation
@@ -113,6 +133,7 @@ no prefix reuse and one repeat. It changed spill depth and slot count as well as
 | AR decode | 13.287 ms/token | 12.212 ms/token |
 | Median first token (18-prompt battery) | 355 ms | 138 ms |
 
+These measurements predate [CPU processing of misses](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-nemochonk-cpu-experts-OTKqk2Z11RAm.md).
 All 18 prompts ran faster in both modes. All 36 output digests and four prefill
 digests matched. GPU tests checked the slot mappings at 20, 256, 300 and 1,000 slots.
 
@@ -141,10 +162,13 @@ at 65 tokens, just above the switch to sorted dispatch.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/commit/4b68c13fcb>), [Citation 2](<https://github.com/shisa-ai/hipEngine/commit/58c9fb06d2>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/runtime/nemochonk_residency.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-nemochonk-vision-memory-reserve-uv3f4PlYAHZe.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/nemochonk_residency.py>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-shared-pool-14G2qXBnbbKQ.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/commit/6713a5d3e1>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/runtime/nemochonk_residency.py>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/docs/model-cards/MODEL-NEMOCHONK.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-nemochonk-cpu-experts-OTKqk2Z11RAm.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-nemochonk-lend-workspace-FRSxYeYSYBIu.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-nemochonk-prompt-heat-E8T02xPCJ4SC.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/commit/4b68c13fcb>), [Citation 7](<https://github.com/shisa-ai/hipEngine/commit/58c9fb06d2>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/runtime/nemochonk_residency.py>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-nemochonk-vision-memory-reserve-uv3f4PlYAHZe.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine>), [Citation 11](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/nemochonk_residency.py>), [Citation 12](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/model-cards/MODEL-NEMOCHONK.md>), [Citation 13](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/KERNELS.md>), [Citation 14](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-26-nemochonk-shared-pool-14G2qXBnbbKQ.md>), [Citation 15](<https://github.com/shisa-ai/hipEngine/commit/6713a5d3e1>)
 
 ## Related techniques
 
+- [Lend decode-only weights' VRAM to prefill buffers](<./phase-aliased-vram-lending.md>)
+- [Prefill CPU share: CPU computes few-token experts while PCIe streams the rest](<../prefill-batching/prefill-cpu-share-few-token-experts.md>)
+- [CPU/GPU split of RAM-resident expert work](<../moe/cpu-gpu-split-of-ram-resident-experts.md>)
 - [Tiered MoE expert placement across VRAM, host RAM and NVMe](<./tiered-expert-placement-vram-ram-nvme.md>)
 - [Adaptive GPU expert cache over a RAM copy of all experts](<../moe/adaptive-gpu-expert-cache.md>)
 - [Multi-precision expert pool with a per-deployment manifest](<../quant-calibration/multi-precision-expert-pool-manifest.md>)

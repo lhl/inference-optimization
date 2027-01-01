@@ -64,6 +64,8 @@ lineage:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/docs/EXECUTION-PROFILES.md
+    - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/benchmark/evals/report.py
     - https://github.com/shisa-ai/hipEngine
     - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/EXECUTION-PROFILES.md
     - https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/scripts/quality_gate.py
@@ -82,9 +84,8 @@ lineage:
 A small rounding difference can change which experts or history rows a model selects.
 The resulting logits may disagree even when both implementations predict the reference
 text equally well. hipEngine scores the same fixed answers under the candidate and
-`strict` profiles, then checks retrieval on long prompts. The decision uses the change
-in negative log-likelihood (ΔNLL) and retrieval accuracy. KL divergence, top-1 agreement
-and generated token IDs help locate differences.
+`strict` profiles, then checks retrieval on long prompts and scores applicable tasks
+separately. KL divergence, top-1 agreement and generated token IDs help locate differences.
 
 ## How it works
 
@@ -112,10 +113,19 @@ separately from whether the measured mean crosses the threshold.
 
 | Check | Requirement |
 | --- | --- |
-| Gold-text likelihood | Mean delta NLL (candidate minus strict) `<= 0.005` nats/token overall (about 0.5% perplexity) and `<= 0.02` in every category. A candidate that beats strict passes by definition. |
-| Task battery | Every predeclared task check that applies passes at least as many items as strict, minus at most one item or 2%, whichever is larger. Long retrieval must preserve or improve the number of correct gold answers versus strict. An answer counts only if the arm's argmax reproduces every token of its number. |
-| Determinism and finiteness | Three identical repeats under the same schedule produce bit-identical logits, and every logit row is finite. |
+| Gold-text likelihood | Mean delta NLL (candidate minus strict) `<= 0.005` nats/token overall (about 0.5% perplexity) and `<= 0.02` in every category. An overall improvement does not excuse a category miss. |
+| Task battery | Apply the paired retest below to each sampled task. Long retrieval must preserve or improve the count of correct gold answers. Exact contracts admit no misses. |
+| Determinism and finiteness | Three repeats under the same schedule produce identical results. Logits and state must be finite. |
 | Ownership | Request/slot/row maps, token ownership, positions, masks, KV metadata, stateful ownership, graph metadata, sampling accounting and lifecycle are exact under dynamic scenarios; this is checked separately, not by the NLL tool. |
+
+**Set a stopping rule for [paired task retests](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/docs/EXECUTION-PROFILES.md).** Count strict-only successes minus
+candidate-only successes per task. hipEngine allows the larger of one item or 2% of
+that task's sample. If the loss exceeds that limit, inspect the changed answers and
+freeze a second independent sample before scoring either
+arm. Keep the settings and task mix fixed. Pass if the pooled loss is within the pooled
+allowance. Fail if both samples exceed their own allowances and the pool fails too.
+Otherwise [freeze a third set](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/benchmark/evals/report.py) and make the three-set pooled decision final. Never
+replace earlier items or resample until the score passes.
 
 Strict-relative KL, top-1 agreement and generated-ID equality are reported as diagnostics. A large
 KL from a small operator error usually means a discrete choice flipped; that is expected on hybrid
@@ -127,7 +137,10 @@ reproducibility or an explicitly exact rewrite.
 reference on the same quantized inputs within its precision class (FP32 reorder `<= 1e-5`, F16
 `<= 2e-3`, BF16 `<= 8e-3`, integer MMQ with declared activation quantization `<= 1e-5` relative
 L2), with shapes at 1, 7, 33 and 4,096 rows plus tile boundaries and ragged tails. The operator
-gate runs every iteration; the model-quality gate runs at promotion to production.
+gate checks each variant before ranking; the model-quality gate runs at promotion.
+For an FP32 accumulator stored as BF16, apply the final FP32 then BF16 rounding to the
+reference only. Keep the tolerance for the input arithmetic. Report error against the
+unrounded result too, so a correct store does not hide an inaccurate accumulator.
 
 **Measure the gate's own envelope.** Feed the strict reference a controlled perturbation smaller
 than a quantization step (for example one BF16 ulp in one element of one prompt embedding row),
@@ -228,7 +241,7 @@ from FP16 to FP32 reduced excess loss from 0.005 to 0.003 nats/token.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/EXECUTION-PROFILES.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/scripts/quality_gate.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-dense-unpack-precision-7mCsRcicX1kL.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-nemochonk-residual-vectors-retest-OYfLf54VFmbu.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-35b-dense-f16-retest-4IvZDW6w8gu5.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-check-replay-ihQTr9oPWOOs.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/commit/e4ca6271e5>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-27-gfx1100-qwen4-quality-52-texts/README.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/commit/246ec1a8e8>), [Citation 11](<https://github.com/shisa-ai/hipEngine/commit/28799cf2c>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/docs/EXECUTION-PROFILES.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/benchmark/evals/report.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/docs/EXECUTION-PROFILES.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/scripts/quality_gate.py>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-dense-unpack-precision-7mCsRcicX1kL.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-nemochonk-residual-vectors-retest-OYfLf54VFmbu.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-35b-dense-f16-retest-4IvZDW6w8gu5.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-check-replay-ihQTr9oPWOOs.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/commit/e4ca6271e5>), [Citation 11](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/results/2026-12-27-gfx1100-qwen4-quality-52-texts/README.md>), [Citation 12](<https://github.com/shisa-ai/hipEngine/commit/246ec1a8e8>), [Citation 13](<https://github.com/shisa-ai/hipEngine/commit/28799cf2c>)
 
 ## Related techniques
 

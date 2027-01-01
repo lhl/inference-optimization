@@ -130,6 +130,7 @@ lineage:
     - pocket-engine, q4x and qfnx agents
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-qwen4-draft-vocabulary-eZzmWGQwTKe5.md
     - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/generation/qwen4_dflash2.py
     - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-dflash2-blocks-together-0ppSNSPMR7fx.md
     - https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-nemochonk-draft-prefix-Vq6FMCp4FPbd.md
@@ -255,8 +256,11 @@ graph chaining and index reuse, so measure draft time and acceptance separately.
 In the Radeon 8060S prefix tests, hipEngine's DFlash2 drafter scored the first 98,304 of
 248,320 tokens and switched to the full head when two of the last 32 fell outside the prefix.
 The [batched Qwen4 path](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/generation/qwen4_dflash2.py)
-can instead shortlist candidates with the target's sign sketch. Check which path runs
-before timing a new prefix length.
+can shortlist candidates with the target's sign sketch. [Combine both filters](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-qwen4-draft-vocabulary-eZzmWGQwTKe5.md) by
+scanning just the prefix of the sketch. A single request outside the cutoff restores
+the full scan for the entire batch. At eight requests the Qwen4 MTP pass fell from
+2.03 to 1.76 ms, but four-request document throughput fell from 95.2 to 93.4 tok/s
+in a single server run.
 
 | Target | Draft time (ms) | Decode (tok/s) |
 |---|---:|---:|
@@ -306,7 +310,7 @@ took 44.232 s against 43.849 s and added 18 rounds. Output was unchanged in all 
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/generation/qwen4_dflash2.py>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-dflash2-blocks-together-0ppSNSPMR7fx.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-nemochonk-draft-prefix-Vq6FMCp4FPbd.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/commit/2dd4dbf49>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-dflash2-common-vocabulary-m4TqZ8wKcR2y.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-dflash2-27b-common-vocabulary-Tz6kWq9RbX3f.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-glimmer-draft-prefix-6CqpHbD6q9Wu.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-glimmer-pages-prior-ZYk1dXJyCfWi.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-qwen4-draft-vocabulary-eZzmWGQwTKe5.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/generation/qwen4_dflash2.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-dflash2-blocks-together-0ppSNSPMR7fx.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-29-nemochonk-draft-prefix-Vq6FMCp4FPbd.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/commit/2dd4dbf49>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-dflash2-common-vocabulary-m4TqZ8wKcR2y.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-dflash2-27b-common-vocabulary-Tz6kWq9RbX3f.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-glimmer-draft-prefix-6CqpHbD6q9Wu.md>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-30-glimmer-pages-prior-ZYk1dXJyCfWi.md>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md>)
 - [FR-Spec: Accelerating Large-Vocabulary Language Models via Frequency-Ranked Speculative Sampling](<https://arxiv.org/abs/2502.14856>)
 - [syv-ai/HyperQwen](<https://github.com/syv-ai/hyperqwen>) — [Citation 1](<https://github.com/syv-ai/HyperQwen>), [Citation 2](<https://github.com/syv-ai/HyperQwen/blob/main/docs/optimizations.md>)
 - [Draft vocabulary: the shipped 40,960-id list covers ~23% of the model's real output tokens (5-8% on Chinese prose) — MTP acceptance collapses to 1.06 tok/step](<https://github.com/syv-ai/HyperQwen/issues/196>)

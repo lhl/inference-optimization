@@ -28,6 +28,7 @@ models:
   - Muse Spark Open 816B-A42B NVFP4 + Muse-Spark-Open-DFlash2 drafter
 bottleneck: latency/launch
 related:
+  - one-pass-verification-and-mask-drafting
   - dflash-block-diffusion-drafter
   - verify-window-by-batch-size
   - custom-paged-verify-attention-dflash
@@ -79,6 +80,7 @@ lineage:
     - claude-w1, claude-w3, codex-a, kimi-c (Muse serving team)
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md
     - https://github.com/shisa-ai/hipEngine/blob/dca28b609b3de3ae27612682649537a7902b02a4/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md
     - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md
     - https://arxiv.org/abs/2604.12989
@@ -203,9 +205,13 @@ Test tree shape with the verifier held fixed. The INT8 tree matched the INT8 cha
 42 outputs, but either can differ from ordinary greedy decoding. Glimmer's
 [production and fast profiles](https://github.com/shisa-ai/hipEngine/blob/dca28b609b3de3ae27612682649537a7902b02a4/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md)
 use INT8 for eligible greedy DFlash requests on gfx1100 and gfx1151. Sampled and penalized
-requests check chains, not trees. The strict verifier retains ordinary arithmetic.
+DFlash requests check chains, not trees. The strict verifier retains ordinary arithmetic.
 Calibration fitted acceptance on four prompts and helped eight of the
 ten held-out prompts; SQL copying and a rate-limiter prompt became slower.
+
+[One-pass drafting](<./one-pass-verification-and-mask-drafting.md>) uses a different
+schedule: the same tile holds a smaller verification tree and the next mask predictions.
+[Glimmer's adapter](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md) requires INT8 checks.
 
 ## Tradeoffs and pitfalls
 
@@ -236,7 +242,7 @@ ten held-out prompts; SQL copying and a rate-limiter prompt became slower.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/dca28b609b3de3ae27612682649537a7902b02a4/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-calibrated-EYRVLxNmmmwu.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8tree-pcbWUqlIiJO0.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-wide-6mVnRbwOroVn.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/dca28b609b3de3ae27612682649537a7902b02a4/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-calibrated-EYRVLxNmmmwu.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8tree-pcbWUqlIiJO0.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-wide-6mVnRbwOroVn.md>)
 - [Accelerating Speculative Decoding with Block Diffusion Draft Trees](<https://arxiv.org/abs/2604.12989>)
 - [Draft Less, Retrieve More: Hybrid Tree Construction for Speculative Decoding](<https://arxiv.org/abs/2605.20104>)
 - [Bastion: Budget-Aware Speculative Decoding with Tree-structured Block Diffusion Drafting](<https://arxiv.org/abs/2605.29727>)
@@ -252,6 +258,7 @@ ten held-out prompts; SQL copying and a rate-limiter prompt became slower.
 
 ## Related techniques
 
+- [Verify one proposal and draft the next with a row-selective adapter](<./one-pass-verification-and-mask-drafting.md>)
 - [DFlash/DFlash2 block-diffusion drafter](<./dflash-block-diffusion-drafter.md>)
 - [Verify block width chosen by running batch size](<./verify-window-by-batch-size.md>)
 - [Custom paged verify attention replacing stock FA3 for DFlash block verify](<../attention-kernels/custom-paged-verify-attention-dflash.md>)

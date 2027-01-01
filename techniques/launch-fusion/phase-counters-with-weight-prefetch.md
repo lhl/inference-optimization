@@ -8,7 +8,7 @@ secondary_categories:
 summary: >-
   Run several small dependent kernels as one launch. Workgroups claim each phase's work
   from a counter and load the next phase's weights before waiting for its inputs. A group
-  waits only for work that running groups already hold, so a partly occupied GPU cannot hang it.
+  waits only for work that other groups have already claimed, never for an unstarted group.
 hardware:
   - Radeon 8060S (gfx1151)
 hardware_features:
@@ -44,6 +44,8 @@ lineage:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/kernels/hip_gfx1100/moe/qwen4_exp_router.hip
+    - https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-qwen4-router-roles-vWHtSL7nRAF3.md
     - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/kernels/hip_gfx1100/fused/qwen4_exp_mixer.hip
     - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/tests/test_gpu_qwen4exp_gr_read_shared_gpu.py
     - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-mixer-one-launch-Xi8xNvEI1OAm.md
@@ -72,7 +74,7 @@ phase can start reading the weights of the next.
 4. **Reset inside the launch.** The last group to exit zeroes the counters, so a recorded
    graph can replay without a host write. Zero them once before the first launch.
 
-**Why it cannot hang.** A group reaches the wait only after every item of the earlier phase
+**Why unstarted groups cannot block the launch.** A group reaches the wait only after every item of the earlier phase
 has been claimed. Running groups hold those items, and each item depends only on phases
 before it. Groups that start late find nothing to claim and exit. A barrier across the
 whole grid lacks this property: it needs every group resident at once.
@@ -91,13 +93,17 @@ The new kernel also uses FP16 instead of 8-bit activations, so these times do no
 the fusion. Recorded draft checks gained 0.3–0.5 ms of 25–34 because graph replay had
 already removed most gaps between launches. Measure inside the recorded graph.
 
-The [router](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-router-one-launch-m4lUE20MAJtk.md) went from two launches to one the same way, 19.5 to 15 µs.
+The [first fused router](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-router-one-launch-m4lUE20MAJtk.md) went from 19.5 to 15 µs but later dropped dynamic claims.
+When one group can finish the entire reduction, assign products statically and let
+[the last group to publish](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/kernels/hip_gfx1100/moe/qwen4_exp_router.hip) select the experts, one wave per row. Only a completion
+counter is needed. No group spins. [Six-row recorded passes](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-qwen4-router-roles-vWHtSL7nRAF3.md) fell from 31.01 to 30.53 ms
+with identical bits.
 
 ## Tradeoffs and pitfalls
 
-- **Loading further ahead uses registers.** Eight steps ahead from five rows on spilled to
-  scratch memory and took 58 µs at eight rows. The same kernel spilled from two rows on
-  with a larger model; see the [build gate](<../methodology/sass-resource-build-gate.md>).
+- **Loading further ahead uses registers.** Prefetching eight steps ahead caused spills
+  at five or more rows and took 58 µs at eight rows. On a larger model, spills began
+  at two rows; see the [build gate](<../methodology/sass-resource-build-gate.md>).
 - **Sharing reads was slower.** Passing one read of the rows to eight waves through shared
   memory added 5–9 µs.
 - **Test with the GPU partly occupied.** hipEngine's [progress test](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/tests/test_gpu_qwen4exp_gr_read_shared_gpu.py)
@@ -110,7 +116,7 @@ The [router](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f244820
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/kernels/hip_gfx1100/fused/qwen4_exp_mixer.hip>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/tests/test_gpu_qwen4exp_gr_read_shared_gpu.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-mixer-one-launch-Xi8xNvEI1OAm.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-router-one-launch-m4lUE20MAJtk.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/kernels/hip_gfx1100/moe/qwen4_exp_router.hip>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/benchmarks/experiments/2027-01-01-qwen4-router-roles-vWHtSL7nRAF3.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/kernels/hip_gfx1100/fused/qwen4_exp_mixer.hip>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/tests/test_gpu_qwen4exp_gr_read_shared_gpu.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-mixer-one-launch-Xi8xNvEI1OAm.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-router-one-launch-m4lUE20MAJtk.md>)
 
 ## Related techniques
 
