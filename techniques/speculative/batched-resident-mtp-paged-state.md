@@ -99,7 +99,8 @@ the root token.
   state, paged KV pages, target hidden rows and MTP KV pages/position. Restoring it skips the
   shared target prefill, lets the drafter be primed from restored hidden rows, and advances MTP
   prefill incrementally over only the suffix. AR-only entries are skipped by speculative rows
-  because they have no hidden prefix.
+  because they have no hidden prefix. Check `hidden_entries` and `mtp_entries` to confirm
+  that the cache retained both kinds of state.
 - **Pause automatic drafting under load.** Count occupied slots, not queued requests.
   Above three on Nano or four on ternary Flash, eligible automatic requests decode
   normally until enough slots free up. Explicit requests can still draft.
@@ -125,7 +126,8 @@ that even a two-row speculative batch loses to ordinary autoregressive decoding.
 In the [pause and resume test](https://github.com/shisa-ai/hipEngine/commit/67c74d4f6a), the surviving requests each delivered
 25 verified tokens after 11 plain ones. No slot retained draft pages after the batch.
 
-In the December 29 Nano comparison, 40 of 45 serial tasks ran faster and five slower
+The [December 29 Nano policy](https://github.com/shisa-ai/hipEngine/commit/f9189fa8fb) drafted only for a lone eligible greedy request
+and switched to plain decoding when another arrived. In that comparison, 40 of 45 serial tasks ran faster and five slower
 (by at most 9%). With two or three simultaneous requests, automatic mode matched plain
 decode at 43 and 47 tok/s. The earlier capacity measurements below exercise explicit MTP.
 
@@ -137,6 +139,10 @@ decode at 43 and 47 tok/s. The earlier capacity measurements below exercise expl
 | 520-token AR prefix reuse | 2.241 s fresh -> 0.139 s (16.1x) |
 | 520-token MTP prefix reuse | 2.343 s fresh -> 0.158 s (14.8x) |
 | Tiny-fixture MTP forward tokens on reuse | 520 -> 9 |
+
+The original `nemochonk_mtp_bf16_batched_chain` advertised `max_group_rows=8` but
+reserved space for 32 verification rows. Exact checks of eight or more tokens used
+sorted MXFP4 experts and 16-row W8 dense chunks.
 
 Batched MTP matched AR token IDs at every capacity and variable budget. Grouped vs sorted
 exact-verify logits on a 32-row batch had max abs diff 0.0 and 32/32 argmax. HTTP width-8 checks

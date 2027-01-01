@@ -4,10 +4,11 @@ name: Zero-spill / register build gate before timing
 category: methodology
 secondary_categories:
   - low-level-gpu
-summary: >-
-  Check the compiled kernel for each dispatched shape before timing it. Reject spills and
-  stack frames, which slow a kernel without any compiler error, and flag register growth.
-  On AMD, scratch memory can also rule out retained graph replay.
+summary: Fail any kernel candidate whose ptxas report shows a stack frame or spills, warn on
+  register growth over the reference compiler, and inspect cuobjdump/nvdisasm output, before
+  spending a timing run, because local-memory slowdowns produce no compiler error.
+  On AMD, check scratch for each dispatched shape. It can stall the queue or rule out
+  retained graph replay.
 hardware:
   - Radeon Pro W7900 (gfx1100)
   - Radeon 8060S (gfx1151)

@@ -98,6 +98,8 @@ per-request, so the fix costs no device work and keeps the target verify arithme
 - **This is DFlash's controller, not NemoChonk's MTP depth policy.** NemoChonk uses a separate
   width-aware controller in `hipengine/generation/nemochonk.py`; do not apply DFlash bounds or
   `ValueError` behavior to it.
+- **Evidence scope.** The controller tests establish budget handling, not GPU performance or
+  end-to-end output equivalence.
 - **Verify the width that ran.** Copies and tree selection can bypass the depth controller.
   Glimmer's [live test](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/tests/test_live_muse_glimmer_dflash2.py)
   sets a budget of four in `production` and `fast`. It checks that both lookup and neural

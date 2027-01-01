@@ -143,9 +143,10 @@ Predict the next layer or the next token:
 - **Next-token pattern table.** For each expert picked at token t, look up which experts were most often picked at
   token t+1 (co-occurrence counts from logged routing) and prefetch the top 4.
 
-In dsx, GPU0 waited about 4–9 ms per token for CPU experts. Even accurate guesses
-can slow decode if prefetches compete for the same DRAM bandwidth as those experts.
-Strata's CPU-cache variant gained about 6% on a different host.
+GPU0 waited ~4-9 ms per token for the CPU's RAM-bound experts on the test machine, which is the time these schemes tried to
+reclaim. On a host where the CPU expert kernels already saturate DRAM, every prefetched byte is a DRAM read that
+competes with the CPU's real work, and about half the guesses in dsx's GPU-slot test were wrong. dsx rejected two
+live variants and a third predictor tested offline. Strata's CPU-cache variant gained about 6% on a different host.
 
 ## How it works
 

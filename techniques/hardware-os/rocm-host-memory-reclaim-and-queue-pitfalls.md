@@ -5,10 +5,13 @@ category: hardware-os
 secondary_categories:
   - offload-memory
   - serving-system
-summary: >-
-  Linux can move or swap host pages that ROCm calls pinned, suspending GPU queues.
-  Check queue eviction time and host memory pressure before diagnosing a kernel hang.
-  Allocate expert banks before reading the checkpoint into the file cache.
+summary: "On consumer Radeons under ROCm, an engine that keeps experts in host RAM and maps GPU
+  queues can stall or reset for host-side reasons: the kernel suspends the GPU queues while it
+  reclaims host pages pinned through a KFD userptr (verify timeouts, worked around with
+  HSA_USERPTR_FOR_PAGED_MEM=0 or GPU_PINNED_MIN_XFER_SIZE=1048576), large pinned allocations fail
+  with RAM free, a cgroup MemoryHigh counts the page cache the mapped experts live in, a desktop on
+  the same card gets its VRAM evicted, and about half of fresh starts read prompts 10-23% slower
+  until two queues are opened in order at start."
 hardware:
   - Radeon Pro W7900 (gfx1100)
   - Radeon AI PRO R9700 (gfx1201)
@@ -115,9 +118,10 @@ them before debugging its kernels.
 
 ## Why it fits the hardware and the model
 
-MoE offload can put tens of gigabytes of expert weights in host memory. On the
-ROCm paths tested here, a GPU mapping does not guarantee that the underlying
-pages stay resident. Queue suspension can interrupt even a short CPU–GPU exchange.
+These all come from treating host RAM as an extension of VRAM on a desktop OS. NVIDIA's pinned memory is locked and
+never reclaimed under it; ROCm's KFD userptr path lets the kernel move the pages, and suspends the queues while it does.
+MoE offload makes it worse because the engine pins or maps far more memory than a dense model would, and a 64 GB
+desktop runs near its memory limit.
 
 ## Results
 

@@ -101,6 +101,10 @@ miss counts differed by a factor of 12 across layers.
   moving only `D` bytes to the host leaves no room for slots. hipEngine targets `2D`
   bytes of whole banks, subject to host capacity. That leaves roughly `D` bytes for
   cached experts.
+- **Separate promotion from lookup.** The original GPU path promoted small batches and
+  rewrote expert IDs to slot IDs. The [sorted path](https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/nemochonk_residency.py)
+  for prompts over 64 tokens read hits from VRAM and misses from host memory without
+  promoting the whole prompt. On streams other than zero it used the original bank.
 - **Serve a miss before deciding whether to cache it.** On the [CPU-assisted path](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/docs/model-cards/MODEL-NEMOCHONK.md),
   the CPU computes misses for up to 64 tokens while the GPU handles hits. For decode,
   [decay each expert's use count](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/runtime/nemochonk_residency.py) and copy at most two per block in the background.

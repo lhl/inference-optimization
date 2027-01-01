@@ -7,9 +7,11 @@ secondary_categories:
   - quant-weights
   - multi-gpu
 summary: >-
-  Read a low-precision copy of each vocabulary row and rescore only candidates that
-  could still win. A proven error bound preserves the full head's winner. A statistical
-  screen can miss it even if the final scores are exact.
+  Bound each logit with the high 4 or 6 bits of Q8_0 weights or an INT8 copy of a BF16
+  head. Rescore only rows whose upper bound can still reach the winner. The Q8_0 screen
+  reads 53–76% of the head bytes for bit-identical argmax or top-64. q4x and qfnx split
+  rows across two GPUs and exchange only activations and small results. A statistical
+  cutoff instead of a proven bound can miss the winner even with exact rescoring.
 hardware:
   - Radeon Pro W7900 (gfx1100)
   - 2x RTX 3090 (sm_86; GPU0 PCIe 4.0 x16, GPU1 PCIe 3.0 x4 via PCH, no P2P/NVLink)

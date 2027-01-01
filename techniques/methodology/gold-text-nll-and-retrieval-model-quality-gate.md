@@ -114,8 +114,8 @@ separately from whether the measured mean crosses the threshold.
 | Check | Requirement |
 | --- | --- |
 | Gold-text likelihood | Mean delta NLL (candidate minus strict) `<= 0.005` nats/token overall (about 0.5% perplexity) and `<= 0.02` in every category. An overall improvement does not excuse a category miss. |
-| Task battery | Apply the paired retest below to each sampled task. Long retrieval must preserve or improve the count of correct gold answers. Exact contracts admit no misses. |
-| Determinism and finiteness | Three repeats under the same schedule produce identical results. Logits and state must be finite. |
+| Task battery | Apply the paired retest below to each sampled task. Long retrieval must preserve or improve the count of correct gold answers. An answer counts only if the arm's argmax reproduces every token of its number. Exact contracts admit no misses. |
+| Determinism and finiteness | Three identical repeats under the same schedule produce bit-identical logits. Logits and state must be finite. |
 | Ownership | Request/slot/row maps, token ownership, positions, masks, KV metadata, stateful ownership, graph metadata, sampling accounting and lifecycle are exact under dynamic scenarios; this is checked separately, not by the NLL tool. |
 
 **Set a stopping rule for [paired task retests](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/docs/EXECUTION-PROFILES.md).** Count strict-only successes minus

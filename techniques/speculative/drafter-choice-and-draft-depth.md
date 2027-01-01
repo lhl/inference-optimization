@@ -1,19 +1,24 @@
 ---
 id: drafter-choice-and-draft-depth
-name: Choosing a drafter and depth by workload and concurrency
+name: Drafter choice before draft width on three MI50s and a Radeon 8060S
 category: speculative
 secondary_categories:
   - serving-system
   - methodology
-summary: >-
-  Compare drafters at the prompt lengths and concurrency you serve. Higher acceptance can
-  cost more per emitted token, and a faster decode can lose once you include prefill. Tune
-  draft depth against total request time for each viable drafter.
+summary: On 3x AMD Instinct MI50 the drafter's payoff is decided before any width tuning - by which
+  drafter runs and how deep it drafts. A heavier 16-row block drafter reached 85.7% acceptance against
+  75.4% and cost 31.11 against 20.77 ms per token (+49.8%), because its draft round was 48.4 against
+  13.3-15.7 ms. MTP in a second engine gave 1.184x decode at 55.0% acceptance but 60.6 -> 68.4 s end to
+  end (+12.9%) on a long prompt with a short answer. Per-request draft caps by text type moved the win
+  between cells with a paired mean of +0.010 ms (+0.044 median, 12 of 24 negative) and per-type width
+  policy lost 0.85 and 2.54 ms per token in prose; a forced 16-row window lost 18.1%. The block drafter
+  at three drafts is the only configuration that pays, and prefilling it is free (+0.07 to +0.23%).
+  On a Radeon 8060S, the faster drafter depended on prompt length and concurrency.
 hardware:
-  - Radeon 8060S (gfx1151)
   - 3x AMD Instinct MI50 (gfx906, wave64, 32 GB VRAM)
   - host with 256 GB RAM, RAM disk for the active pack, NVMe for the pack
   - PCIe host-to-device copies, no peer-to-peer
+  - Radeon 8060S (gfx1151)
 hardware_features:
   - wave64 execution model without matrix cores
   - three-stage layer split with the handoff across the host
@@ -24,9 +29,9 @@ model_features:
   - MTP head available in a second engine
   - greedy serving at temperature 0, top_p 1
 models:
+  - GLM-5.3-Flash (IQ2_S tier)
   - Qwen4-35B-A3B UD-Q4_K_XL
   - Qwen3.8-27B Q4_K_M
-  - GLM-5.3-Flash (IQ2_S tier)
 bottleneck: latency
 related:
   - target-aligned-chunked-drafter-prefill
@@ -129,7 +134,7 @@ projects:
       0.89 times the MTP head's speed at 1, 2, 4 and 8 requests and requires loading a
       second model.
 lineage:
-  origin: This entry is the project's own measurement chain on three MI50 cards. It exists because the
+  origin: The original entry is Project Maya's measurement chain on three MI50 cards. It exists because the
     drafter on this rig was first improved by adding accuracy - a heavier block drafter, more verified
     rows, per-text-type caps - and every one of those lost to the smaller drafter at three drafts. The
     MTP comparison comes from a second engine in the same fleet where a native MTP head was the only
@@ -137,6 +142,7 @@ lineage:
   credit:
     - Bman0815 (@Bman0815, Project Maya MI50 measurements)
     - DeepSeek V4.1 Flash (1017), entry drafting from measured data
+    - shisa-ai/hipEngine contributors (Radeon 8060S comparisons)
   confidence: high
   source_urls:
     - https://github.com/mw00/project-maya
@@ -147,14 +153,25 @@ lineage:
 
 ## What it does
 
-Choose the drafter that minimizes time per returned token at your serving load. Include
-prompt processing, draft generation and verification. Compare with plain decoding at the
-same concurrency before tuning how many proposals to check.
+### Project Maya on three MI50 cards
 
-On three MI50s, a heavier drafter raised acceptance from 75.4% to 85.7% but increased time
-per token from 20.77 to 31.11 ms. Its draft round took 48.4 ms instead of 13.3–15.7 ms.
-On a Radeon 8060S, the preferred drafter changed with the number of requests and whether
-the answer depended on text outside the draft window.
+Speculative decoding is usually tuned at the window: how many rows to verify, where to cut. On this rig
+that tuning is nearly exhausted - the production path runs a four-row window with a confidence cut and a
+floor of one kept draft, and the whole policy change was worth 20.230 -> 19.769 ms per token. What
+actually decides whether the drafter pays is the choice made before the window exists: **which drafter
+runs and how deep it drafts.**
+
+The measurements point one way. A heavier, more accurate drafter is slower at the token level even when
+it is right more often; MTP in a second engine multiplies decode throughput but loses on wall time for
+long prompts with short answers; and policies that size the draft per request or per text type move the
+win between cells without adding any. The configuration that survives is the small block drafter capped
+at three drafts - which is also what the production path already runs - and its prefill price is zero.
+
+The decisive numbers: the heavier 16-row drafter reached **85.7% acceptance against 75.4%** and cost
+**31.11 against 20.77 ms per token (+49.8%)**, because its draft round was **48.4 against 13.3-15.7 ms**
+and it moved 2,578 MB at 53.3 GB/s, **6.9% of the 775 GB/s deck**. Forcing its window to 16 rows cost
+another **+18.1%**. The per-request cap by text type was neutral at the mean (**+0.010 ms**, 12 of 24
+cells negative) and the per-type width policy lost **0.85 and 2.54 ms per token** in prose.
 
 ## How it works
 
@@ -251,7 +268,7 @@ this path, and it costs nothing to keep it loaded for long prompts.
 ## Why it fits the hardware and the model
 
 Three properties of this box make drafter choice dominate drafter tuning. There is no matrix core on
-gfx906, so every extra verified row is CUDA-core work on all three cards rather than a tensor-core
+gfx906, so every extra verified row is vector work on all three cards rather than a tensor-core
 formality. The cards have no peer-to-peer path, so a longer draft round adds cross-device handoffs that
 cannot overlap with the window. And the model is MoE-routed, so a verified row wakes experts and costs
 close to a decode step - which caps how much acceptance a wider window can buy back.
@@ -265,7 +282,7 @@ lose on wall time when the answer is short relative to the prompt.
 
 ## Results
 
-### MTP or DFlash2 on a Radeon 8060S
+### MTP or DFlash2 on a Radeon 8060S (hipEngine)
 
 **Qwen4-35B, one request.** On [nine prompts × 160 tokens](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4-dflash2-gfx1151-t4Lq9WcVx2Ns.md), DFlash2 ran at 94.0 tok/s versus 84.3 for MTP (best of two). Its 2,048-token window
 matters when the answer depends on earlier text. In a [document test](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-qwen4-drafter-crossover-Hn2vC8sYpD4m.md)
@@ -309,13 +326,14 @@ with 256 output tokens per edit. MTP remained the default and needs no second mo
   negative, against an A/A floor of +0.151 mean; and the width policy lost 0.85 and 2.54 ms in prose
   where it was supposed to gain. They also need a text-type detector that does not exist before the
   answer starts.
-- **Match the serving layout.** A width-four result on three tensor-parallel GPUs does not
-  predict the gain on a layer-split server that already uses that width.
+- **A win on another layout is not a win.** Width 4 under tensor-parallel-3 measured -12.8%, but the
+  production layout is layer-split and already runs that width. Pillar wins have to be checked against
+  the serving layout before they are called adoptions.
 - **MTP is a different trade, not a better drafter.** 1.184x on decode, but a 2.26x step cost turns into
   +12.9% wall time on a long prompt with a short answer, and 14.9% of prefill is lost to the speculative
   path.
-- **Measure prefill by provider.** The MI50 block drafter changed prefill time by less than
-  0.25% at all three lengths. A drafter that forces smaller [target chunks](<./target-aligned-chunked-drafter-prefill.md>)
+- **Prefill is not where the MI50 block drafter costs.** +0.07, -0.08 and +0.23% at three prompt lengths, while
+  decode gained 8-10 ms per token. A drafter that forces smaller [target chunks](<./target-aligned-chunked-drafter-prefill.md>)
   can instead dominate prompt time.
 - **Read the log before tuning.** The production acceptance series was 43.1% at 12k and 46.6% at 32k,
   with suffix drafts at 80.6% - a very different picture from the 75% first-position figure, and the

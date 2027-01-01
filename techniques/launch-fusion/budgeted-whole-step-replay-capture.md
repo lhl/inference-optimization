@@ -6,9 +6,11 @@ secondary_categories:
   - serving-system
   - low-level-gpu
 summary: >-
-  Compare the cost of recording a decode step with the time each replay saves. Count
-  only steps that can reuse that recording. If context length varies, a fixed grid
-  that reads the live length can let many more steps share one recording.
+  Capture a whole decode step only if enough steps remain in the same attention mode
+  to repay capture. Reuse an existing graph even on short requests; otherwise fall back
+  to segmented graphs or HIP. On gfx1151, Qwen4 and Muse Glimmer needed scratch-free
+  attention for native PM4 replay. A fixed grid that reads the live length can let
+  more steps share one recording.
 hardware:
   - AMD Radeon 8060S / Strix Halo (gfx1151, 120 GiB unified memory)
 hardware_features:

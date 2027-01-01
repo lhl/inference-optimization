@@ -8,6 +8,8 @@ secondary_categories:
 summary: In a DFlash2 speculative loop, compute greedy verify argmax on device and copy back only
   token picks, stage the target's tapped hidden features directly into the drafter's bounded
   injection buffer, and inject only the committed prefix (pending root plus accepted proposals).
+  On W7900 Muse Glimmer 1.5 the verify/injection staging chain raised median throughput from
+  74.94 to 76.30 transitions/s with matching greedy IDs and tap bytes.
 hardware:
   - Radeon 8060S (gfx1151)
   - Radeon Pro W7900 (gfx1100, 48 GB)
@@ -25,6 +27,7 @@ model_features:
 models:
   - Qwen3.8-27B Q4_K_M + z-lab DFlash2
   - Muse Glimmer 1.5 30B (UD-Q4_K_XL) + DFlash2 assistant
+  - Qwen4-35B-A3B (provider comparison)
 bottleneck: latency/launch
 related:
   - target-aligned-chunked-drafter-prefill
@@ -53,6 +56,7 @@ lineage:
     - shisa-ai/hipEngine contributors
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/commit/ef177e7f2a
     - https://github.com/shisa-ai/hipEngine/commit/c8eceb0c81
     - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/generation/muse_glimmer_dflash.py
     - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/campaigns/GFX1100-GLIMMER-CITRI.md
@@ -129,17 +133,53 @@ history.
 
 ## Results
 
-On a W7900 with Glimmer 1.5 and DFlash2, staging the handoff raised median throughput
-from 74.94 to 76.30 transitions/s on five prompts with 96 greedy outputs each, three
-alternating runs per arm. Greedy IDs and feature bytes matched the logits path.
+**Muse Glimmer handoff, W7900.**
+
+W7900 (`gfx1100`), Muse Glimmer 1.5 UD-Q4_K_XL with DFlash2 assistant, five prompts x 96 greedy
+tokens, three alternating runs per arm:
+
+| Stage in the measured verify/injection chain | Median transitions/s |
+|---|---:|
+| 1 | 74.94 |
+| 2 | 75.72 |
+| 3 | 76.20 |
+| 4 | 76.30 |
+
+Greedy token IDs and tap bytes matched the logits path. Adding [committed-token lookup](<./prompt-lookup-ngram-drafting.md>)
+raised the median to 78.81 transitions/s. Only sequence and tool prompts used lookup.
+All 100 runs including warmups and intermediates matched greedy. The live DFlash2 and
+replay tests passed (13 passed, one `gfx1151` skip).
 
 [Batching K/V alone](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-glimmer-draft-kv-batch-DynQ5eTL2Ciy.md)
 cut projection through rotation from 186.5 to 69.3 µs in a trace, but the generation gain
 fell below the 0.30% threshold. [Combining it with a BF16 candidate scan](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-glimmer-draft-kv-both-N0g8PTgShkpx.md)
 cut wall time from 43.977 to 43.803 s with all 42 outputs and 1,179 rounds unchanged.
 
+### Provider comparisons, not isolated tap timings
+
+**Qwen3.8 provider comparison, gfx1151.** Ten prompts × 128 tokens, three rotating repeats:
+AR 12.35, MTP K3 27.93, DFlash2 30.61 tok/s. DFlash2/MTP by category: code 39.51/30.03,
+mixed 43.88/32.16, Japanese 23.31/24.21, English 21.26/24.98. This includes BF16 tap
+decoding and eight-row graph verification, so the provider difference cannot be attributed
+to append alone. See [draft quantization](<../quant-weights/quantized-draft-model.md>) and
+[prefix state](<../kv-cache/speculative-state-in-prefix-cache.md>) for separate changes.
+
+**Provider choice is workload-specific.** On W7900, replacing Qwen4's MTP head with
+DFlash2 changed release medians from 142.7 to 137.6 tok/s on UD-Q4_K_XL and from
+142.7 to 143.9 on UD-IQ3_XXS. hipEngine kept the head as default. This tests a different
+model and provider choice, not the tap implementation.
+
+**Check the serving route separately.** On gfx1151 the [Muse Glimmer server](https://github.com/shisa-ai/hipEngine/commit/ef177e7f2a)
+recognized a sidecar loaded automatically as well as one named explicitly. For
+one greedy text request at a time (200 outputs), enabling the available drafter moved
+code from 12.7 to 28.2 tok/s, prose from 12.9 to 18.2 and a tool call from 11.2 to 22.4,
+with matching text. These compare provider admission, not tap-copy kernels. Image
+requests were excluded. The change was not measured on gfx1100.
+
 ## Tradeoffs and pitfalls
 
+- **Greedy-only readback.** Copying only argmax picks is valid for greedy verification; sampled
+  verification needs the logits or sampled probabilities.
 - **Test the last sampled token.** A [27B check without drafts](https://github.com/shisa-ai/hipEngine/commit/c8eceb0c81)
   bypassed the multirow graph. The eager verifier still had to return device logits for
   sampling. A two-token answer exercises this case.
@@ -153,7 +193,8 @@ cut wall time from 43.977 to 43.803 s with all 42 outputs and 1,179 rounds uncha
   verify its bonus or correction; handle `room == 1` explicitly and stop cleanly.
 - **Limit cache reuse.** Exact verification can retain returned tokens but no rows beyond
   EOS or the output limit. Glimmer's INT8 verifier retains at most the prompt, so it can
-  skip the final draft cache update when no later draft will consume it.
+  skip the final draft cache update when no later draft will consume it. See the
+  [sliding-window truncation rules](<../kv-cache/compacted-sliding-window-draft-kv-logical-start.md>).
 - **Lookup is opportunistic.** Require a complete lookup proposal before replacing the DFlash draft,
   and keep the lookup request-local; a partial or cross-request proposal can displace a good draft.
 
@@ -161,7 +202,7 @@ cut wall time from 43.977 to 43.803 s with all 42 outputs and 1,179 rounds uncha
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/commit/c8eceb0c81>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/generation/muse_glimmer_dflash.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/campaigns/GFX1100-GLIMMER-CITRI.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-glimmer-draft-kv-both-N0g8PTgShkpx.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-glimmer-draft-kv-batch-DynQ5eTL2Ciy.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/muse_glimmer.py>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/generation/muse_glimmer_dflash.py>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/muse_glimmer_dflash.py>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/tests/test_live_muse_glimmer_dflash2.py>), [Citation 11](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/benchmarks/EXPERIMENTS.md>), [Citation 12](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-22-dflash2-qwen38-provider-eNlqSlX3tiQE.md>), [Citation 13](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-gfx1100-default-drafter-In107R8E7ORx.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/commit/ef177e7f2a>), [Citation 2](<https://github.com/shisa-ai/hipEngine/commit/c8eceb0c81>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/hipengine/generation/muse_glimmer_dflash.py>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/campaigns/GFX1100-GLIMMER-CITRI.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-glimmer-draft-kv-both-N0g8PTgShkpx.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-glimmer-draft-kv-batch-DynQ5eTL2Ciy.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/muse_glimmer.py>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/generation/muse_glimmer_dflash.py>), [Citation 10](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/hipengine/runtime/muse_glimmer_dflash.py>), [Citation 11](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/tests/test_live_muse_glimmer_dflash2.py>), [Citation 12](<https://github.com/shisa-ai/hipEngine/blob/b8b8e39a32456e776a19e183bea630ae1510e231/benchmarks/EXPERIMENTS.md>), [Citation 13](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-22-dflash2-qwen38-provider-eNlqSlX3tiQE.md>), [Citation 14](<https://github.com/shisa-ai/hipEngine/blob/1d9ede1d1688505f7a795867b92bd2e5b7245718/benchmarks/experiments/2026-12-27-qwen4-gfx1100-default-drafter-In107R8E7ORx.md>)
 
 ## Related techniques
 

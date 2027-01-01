@@ -21,7 +21,7 @@ hardware_features:
   - L2-resident 4-way set-associative trigram index (256 KiB)
 model_features:
   - agentic and long-context replies that copy their context
-  - block drafter with a fixed window (DFlash2 2, 048 tokens)
+  - block drafter with a fixed window (DFlash2 2,048 tokens)
   - native MTP head
 models:
   - NemoChonk Nano 95B-A7B
@@ -91,6 +91,7 @@ lineage:
     - the project's Muse serving team
     - the project's q38x sessions
     - Siphon contributors
+    - shisa-ai/hipEngine contributors (separate copy and draft limits)
   confidence: high
   source_urls:
     - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-sure-copies-only-2hdAcEDkm5Qj.md
@@ -119,7 +120,8 @@ lineage:
 ## What it does
 
 A model drafter (an MTP head, or a block drafter such as DFlash2) predicts new text well but copies long spans
-poorly when its window excludes the source text or its block is short. A context-lookup drafter copies
+poorly when its window excludes the source text or its block is short. For example, the original DFlash2
+setup used a 2,048-token window and a 7-8 token block. A context-lookup drafter copies
 perfectly when the reply repeats earlier text and is useless otherwise. Running both gives the model drafter's
 acceptance on new text and the lookup's long accepted runs on copies. The hard parts are deciding which draft to
 trust per step, sizing the verify block, and stopping lookup from displacing good model drafts on chance matches.

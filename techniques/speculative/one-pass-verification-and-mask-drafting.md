@@ -105,6 +105,6 @@ cannot establish a matched speedup: SoloSpec accepted longer runs early in an an
 - [Token-tree verification over drafter top-k (DDTree)](<./token-tree-verification.md>)
 - [DFlash/DFlash2 block-diffusion drafter](<./dflash-block-diffusion-drafter.md>)
 - [Int8 decode activations with one scale per 256 values](<../numerics/coarse-block-int8-activation-quant.md>)
-- [Choosing a drafter and depth by workload and concurrency](<./drafter-choice-and-draft-depth.md>)
+- [Drafter choice before draft width on three MI50s and a Radeon 8060S](<./drafter-choice-and-draft-depth.md>)
 
 <!-- END GENERATED REFERENCES -->

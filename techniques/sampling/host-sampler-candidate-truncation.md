@@ -6,10 +6,11 @@ category: sampling
 secondary_categories:
   - serving-system
   - speculative
-summary: >-
-  Find the cutoff score by partial selection, then sort only candidates at or above it.
-  For top log probabilities, keep the full normalization sum. For nucleus sampling,
-  grow the candidate set until it covers the required mass.
+summary: "Keep a CPU sampler cheap by never sorting the full vocabulary: use partial selection
+  (select_nth) for top-k and nucleus candidates, consider only tokens whose temperature-scaled logit
+  is within 30 of the max (under 1.2e-8 of the mass over 129K tokens), copy every session's verify
+  logits in one D2H per step, and sample sessions on parallel threads. For exact top log
+  probabilities, limit the sort but keep the full normalization sum."
 hardware:
   - AMD Ryzen 9 5950X
   - AMD Instinct MI325X (gfx942) host

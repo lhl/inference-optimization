@@ -4,10 +4,11 @@ name: Token-walk recurrent GDN prefill kernels (non-chunked)
 category: linear-attention-ssm
 secondary_categories:
   - prefill-batching
-summary: >-
-  Keep each head's state on chip and walk the prompt in token order. Split value columns
-  across blocks for more parallelism, or keep a whole head together to share query and
-  key loads and fuse the output normalization.
+summary: Prefill the gated delta rule token by token with the state held on-chip, splitting a head's
+  value columns across blocks and doing state-independent per-chunk prework up front; used where
+  tensor-core chunked code is unavailable (Turing) or as an interim kernel before the chunked form.
+  On gfx1151, keeping a whole head together let the kernel share query and key loads and
+  fuse output normalization.
 hardware:
   - Radeon 8060S (gfx1151)
   - RTX 5090 (sm_120a)
@@ -112,8 +113,10 @@ columns together lets the workgroup normalize and gate the output in the same la
 ## Why it fits the hardware and the model
 
 A token walk is latency-bound: per token, each block does a few dot products of length 128 and a rank-1 update, and
-the next token cannot start until it finishes. When there are too few heads or sequences to fill the GPU,
-split columns across blocks. Both dot products need all 128 entries of a column but no other column.
+the next token cannot start until it finishes. It wins when there is enough independent work across heads and
+sequences to fill the GPU (many short prompts, or 48 heads x several column splits), and when the alternative
+cannot use tensor cores. Splitting columns across blocks is valid because the update and output are separable by
+value column. Each column's dot products need its full 128 rows, which stay inside one block.
 Keeping the whole head together instead saves repeated input loads and allows a reduction across columns
 for the output norm.
 
@@ -145,7 +148,8 @@ was reverted; the two-pass form made the split work.
   CUDA graph capture) so capture never triggers a compile.
 - **Opt-in and narrow.** `VLLM_GDN_SM75=1` only on sm_75, FP16, head dim 128; everything else falls back to FLA.
   HyperQwen also refuses this opt-in together with its multi-prefill checkpoint patch on the SM75 backend.
-- **Chunked tensor-core prefill wins wherever it exists.** pocket-engine replaced the token walk within a day.
+- **Compare with chunked tensor-core prefill.** pocket-engine replaced the token walk within a day.
+  On gfx1151 the fused walk beat the chunked kernel; on gfx1100 hipEngine kept the chunked path.
 
 <!-- BEGIN GENERATED REFERENCES -->
 

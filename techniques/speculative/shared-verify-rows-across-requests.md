@@ -156,7 +156,7 @@ first-token latency rose from 0.4 to 0.9 s.
 - [Width-aware adaptive MTP depth policy with batch synchronization and sticky AR fallback](<./width-aware-adaptive-mtp-policy.md>)
 - [Defer recurrent state writes with a ring of rank-one updates](<../linear-attention-ssm/deferred-recurrent-state-writes.md>)
 - [Combining context-lookup drafts with a model drafter](<./hybrid-lookup-plus-model-drafter.md>)
-- [Choosing a drafter and depth by workload and concurrency](<./drafter-choice-and-draft-depth.md>)
+- [Drafter choice before draft width on three MI50s and a Radeon 8060S](<./drafter-choice-and-draft-depth.md>)
 - [Batched resident MTP with paged KV, per-slot draft state, and hidden+MTP-KV prefix checkpoints](<./batched-resident-mtp-paged-state.md>)
 
 <!-- END GENERATED REFERENCES -->

@@ -5,10 +5,12 @@ category: speculative
 secondary_categories:
   - gemm-gemv
   - methodology
-summary: >-
-  Batch independent projections across draft rows while keeping state updates in token order.
-  Compare multi-row decode kernels with prefill kernels at the widths you serve. Reject
-  speculation if verification alone costs more than the expected saved decode steps.
+summary: Run a 2-8 token speculative verify through the decode GEMV kernels (which already accept up
+  to 8 tokens) and a single LM-head pass instead of reusing prefill's f16 GEMMs, and decide whether
+  to build drafting at all by a precomputed gate (verify must cost at most ~1.3 decode steps at ~60%
+  acceptance); in dsx on 2x RTX 3090 with CPU experts the 2-token verify fell from 101 to 55 ms
+  against a 35 ms decode step, still above the 47 ms gate, so drafting was stopped on that box.
+  For recurrent layers, batch independent projections but update state in token order.
 hardware:
   - Radeon 8060S (gfx1151)
   - 2x RTX 3090 (sm_86) + host RAM with CPU-computed experts (dsx the test machine box)

@@ -8,8 +8,10 @@ secondary_categories:
   - serving-system
 summary: >-
   Cache the drafter's state alongside the target's, or save enough hidden rows to rebuild it.
-  Track which tokens each cache actually absorbed. A verifier can write more tokens than
-  the request returns.
+  q4x saves the DFlash2 FP16 sliding KV ring or the MTP layer's KV, scales, indexer keys
+  and boundary hidden stream. Track every token retained in KV, including stop tokens
+  and post-stop drafts. Omitting them caused qfnx's 'snapshot header position 8571 != 8540'
+  failure.
 hardware:
   - Radeon 8060S (gfx1151)
   - 2x RTX 3090 (sm_86)
@@ -118,7 +120,8 @@ two more pieces of state exist that a target-only snapshot misses, and one bookk
 
 1. **The drafter's own context.** A DFlash2 drafter keeps a sliding KV ring over the target hidden states it has
    seen. A native MTP head can keep its own attention KV. Restore that state or rebuild it from saved
-   inputs before drafting. Otherwise the drafter can read stale slots or start cold.
+   inputs before drafting. Otherwise the drafter can read stale slots or start cold,
+   hurting acceptance on the first steps of the resumed turn.
 2. **The boundary input of an autoregressive MTP head.** MTP at position `p` consumes the target's last-layer hidden
    state at `p` and the token at `p+1`. On a suffix hit, the first new token's pair `(h_{pos-1}, suffix[0])` spans
    the cache boundary, so the hidden state from before the boundary has to be stored too.
@@ -275,6 +278,10 @@ greedy tokens each. Rebuilding the missing draft state raised acceptance from 41
 to 438/727 and reduced cycles from 210 to 189. The first speculative hit took 371 ms
 less per request (paired median on gfx1151). Host storage fell from 5 to 2.01 MiB
 once the checkpoint replaced the rows.
+
+The q4x results do not isolate the effect of either trailer on draft acceptance in the
+first steps after restore. The hipEngine comparison measures a different mechanism:
+rebuilding missing draft state.
 
 ## Tradeoffs and pitfalls
 

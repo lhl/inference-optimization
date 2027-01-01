@@ -1,15 +1,16 @@
 ---
 id: relu2-sparse-column-major-w2-prefetch-trap
-name: Skip zero ReLU² columns in expert down projections
+name: Sparse ReLU² column gathers in expert down projections on Apple M5 Ultra and W7900
 category: moe
 secondary_categories:
   - gemm-gemv
   - low-level-gpu
   - methodology
 summary: >-
-  List nonzero hidden activations and fetch only their columns of the down projection.
-  Pack each fetch into full cache lines and issue several at once. Similar sparsity
-  gave opposite results on a Radeon Pro W7900 and an Apple M5 Ultra.
+  Fetch only the columns of w2 with nonzero activations. Despite 84.2%–89.3% zeros,
+  m5x rejected column-major gathers on Apple M5 Ultra: M=4 ffn+moe took 10.24 → 17.09 ms.
+  On W7900, hipEngine tiled the columns into full cache lines and issued several loads
+  at once. The four-row down projection alone took 101 → 32 µs.
 hardware:
   - Apple M5 Ultra
   - Radeon Pro W7900 (gfx1100)
@@ -60,13 +61,35 @@ cache lines the remaining columns touch and how well the kernel overlaps their l
 
 ## How it works
 
-**Transposed weights on Apple M5 Ultra.** For Mistral 5 Nano, clamped ReLU² left
-84.2%–89.3% of routed activations at zero. `m5x` transposed the down projection at
-load time and packed an E8M0 scale per 32 output values. A second version put
-256 values beside their eight scales to avoid fetching scales separately. Both
-passed the project's correctness checks but lost to dense sequential reads.
+### Transposed weights on Apple M5 Ultra
 
-**Tiled MXFP4 columns on W7900.** [hipEngine](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/kernels/hip_gfx1151/nemochonk.hip) keeps the original scale groups and
+Mistral 5 uses a non-gated clamped squared-ReLU activation (`relu(bf16(16 * tanh(x / 16)))^2`) in its dense FFNs, shared experts, and 512 routed MoE experts. Profiling exact activation zeros across layers on `Mistral-5-Nano-95B-A7B` showed extreme natural sparsity: **84.2%–89.3%** exact zeros in routed MoE experts, **54.7%–82.0%** in dense FFNs, and **44.5%–66.5%** in shared experts.
+
+Two column-major `w2_T` designs were implemented and verified in `m5x` (`shaders/06_sparse_w2.metal`, later reverted):
+
+1. **Standard 32-element MXFP4 `w2_T`:** At load time, dequantize `w2[E, latent, H]` and re-pack as `w2_T[E, H, latent]` (FP4 + E8M0 scale per 32 latent elements). During decode/verify, scan `H_in` to collect active indices `h` with `abs(H_in[h]) > 0`, and accumulate `out[col] += H_in[h] * w2_T[e, h, col]` across active `h` only.
+2. **Zero-amplification 256-element inline-scale `w2_T` (`144B` / `112B` tiles):** Eliminated separate scale-buffer pointer chases by packing 256 latent elements + their 8 inline E8M0 scales contiguously inside each row slice so every active-row access touches a single contiguous chunk.
+3. **Correctness verification:** Both kernels passed Gate 1 3-way batch invariance (`max_diff = 0.209`) and Gate 2 serial-vs-MTP greedy parity (`96 / 96` bit-exact tokens).
+
+### Why m5x rejected the gather
+
+Reading only the ~11%–16% active rows would cut nominal weight traffic by 6–8× for
+one token. The m5x authors identified three reasons why that saving did not translate
+into a speedup. The timings below do not isolate their individual effects.
+
+1. **Sequential prefetch.** The authors report ~950–1,027 GB/s for long sequential
+   streams on Apple Silicon. They attributed a ~5–10× effective bandwidth penalty
+   to irregular jumps between rows spaced 384–768 bytes apart in Nano/Flash, which
+   can disrupt DRAM row reuse and LPDDR5X/L2 prefetching.
+2. **Multi-token batches (`M=2..12`).** During verification at `M=4..6`, an expert
+   shared by two or more tokens must read the union of their active columns. The authors
+   put effective sparsity at ~50–65% instead of ~87%, with the same gather overhead.
+3. **Dense baseline.** The zero-spill dense kernel streamed multi-kilobyte rows at
+   700–900 GB/s without building an index list or reducing partial column sums.
+
+### Tiled MXFP4 columns on W7900
+
+[hipEngine](https://github.com/shisa-ai/hipEngine/blob/7e6c42a9fd9bdd06bb83cb50adef441d53033137/hipengine/kernels/hip_gfx1151/nemochonk.hip) keeps the original scale groups and
 reorders the codes. Each column spans 256 output rows per tile, or 128 bytes of
 four-bit codes. The CPU, GPU and transfer path use the same layout.
 
@@ -98,9 +121,10 @@ matched. The strict prompt kernel slowed by 5%.
 
 - On W7900, 128-row tiles were up to 45% slower than 256-row tiles. Each selected
   column used only half a cache line. All 768 rows together tied 256 for decode.
-- The M5 Ultra result covers the full feed-forward and MoE stage. Irregular accesses
-  may defeat sequential prefetch, but these tests did not isolate that cause. Compare
-  with a tuned dense kernel on the same device and measure the same stage.
+- **Compare the same stage.** The M5 Ultra timings cover the full feed-forward and MoE
+  stage. The best result there came from dense sequential reads and zero-spill tiling.
+  The m5x authors suggested structured block or channel sparsity with contiguous
+  multi-KB tiles, or larger CPU-offloaded expert rows, as cases worth testing.
 
 <!-- BEGIN GENERATED REFERENCES -->
 

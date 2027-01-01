@@ -9,6 +9,7 @@ summary: A weight-streaming decode kernel that launches too few CTAs, or CTAs th
   to a fraction of the SM, leaves SMs idle and DRAM far from peak; q4x's hyper-connection Q8 MMA
   kernels on RTX 3090 profiled at 64 CTAs for 82 SMs (hc_up_mix) and 0.41 waves at 22% DRAM
   (hc_down_inject), and the planned fix was smaller tiles or split-K so the grid covers every SM.
+  Check for excess workgroups too. On W7900, the host launched twice as many as the kernel needed.
 hardware:
   - Radeon Pro W7900 (gfx1100)
   - RTX 3090 (sm_86, 82 SMs)
@@ -44,7 +45,8 @@ projects:
     result: >-
       W7900, NemoChonk Nano: removing empty workgroups cut the combined time of
       isolated low-bit products for one plain decode pass from 4.92 to 4.47 ms.
-      Most of the work overlapped routed experts. MTP throughput did not improve.
+      Most of the saving overlapped routed expert work. On four chat prompts using the
+      full card, plain decode rose from 105.2–106.2 to 107.4 tok/s. MTP throughput did not improve.
 lineage:
   origin: Standard occupancy / wave-count reasoning from ncu's Launch Statistics and Occupancy
     sections; no external source is cited in the q4x repo or transcript. The diagnosis on these
@@ -93,7 +95,7 @@ occupancy allows. These kernels run every layer of every decode step, which is h
 
 ## Results
 
-Nsight Compute on RTX 3090 (CC 8.6), q4x Wave 4, Dec 5 2026:
+ncu on the test machine box (RTX 3090, CC 8.6), q4x Wave 4, Dec 5 2026:
 
 | Kernel | Grid x block | Occupancy | DRAM throughput | Duration |
 |---|---|---|---|---|

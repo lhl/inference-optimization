@@ -6,10 +6,11 @@ secondary_categories:
   - moe
   - model-specific
   - methodology
-summary: >-
-  Run independent work on a second stream and join just before the first consumer.
-  Time both branches together: sharing compute units or memory bandwidth can erase
-  the overlap, and each join can delay the main stream.
+summary: Put work that only a later kernel reads (shared-expert slice, hyper-connection mixes,
+  indexer and compressor chain, a small-expert kernel) on a second stream captured as a parallel
+  branch of the CUDA graph, so the main stream's critical path gets shorter; it won on V100 and in
+  an H200 prefill layer, and lost in H200 decode where branches fight for SMs and each join breaks
+  the PDL chain.
 hardware:
   - Radeon 8060S (gfx1151)
   - 8x V100-SXM2-32GB (sm_70)
@@ -114,10 +115,10 @@ kernel already wants the whole machine and kernels are chained with PDL, it neve
 
 ## How it works
 
-Use two events to order the streams. This also works [without graph capture](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/runtime/side_queue.py).
+The recipe is the same in every project:
 
 1. Find work whose inputs are ready early and whose output is read late. Draw the dependency, not the program order.
-2. Record an event on the main stream at the fork point, make the side stream wait on it, launch the
+2. During capture, record an event on the main stream at the fork point, make the side stream wait on it, launch the
    branch on the side stream, record a second event at its end, and make the main stream wait on that event right
    before the consumer. Captured, this becomes a fork node and a join edge.
 3. Give the branch its own scratch buffers. Volta's `Gpu::set_side(true)` redirects every launch and memset issued
@@ -126,10 +127,9 @@ Use two events to order the streams. This also works [without graph capture](htt
 4. Keep the join as late as possible. In Volta the main stream waits only before the indexer's scores, not at the
    start of attention.
 
-In [Qwen4 prefill](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-qwen4-side-queue-C2isFQq0RE6Y.md), the shared expert and its gate run alongside routing and routed
-experts. In the recurrent layer, the gate and coefficients run alongside the QKV
-projection. On gfx1151 these two overlaps cut a 4,096-token prompt from 1,028 to
-1,005 ms. The 970 ms result also changed expert selection and the attention gate.
+hipEngine uses the same [two-event ordering](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/hipengine/runtime/side_queue.py) for Qwen4 prefill without graph capture.
+
+Branches that were tried:
 
 | Project | Branch on the side stream | Runs beside | Join point |
 |---|---|---|---|
@@ -140,6 +140,7 @@ projection. On gfx1151 these two overlaps cut a 4,096-token prompt from 1,028 to
 | Muse prefill (v19o) | bandwidth-bound small-expert kernel (dab2, persistent, atomic queue) | CUTLASS persistent grouped W13 / SwiGLU / W2 | MoE output |
 | Muse decode | pooler + router weight stream; router/pooler split; Marlin expert halves | attention, or each other | inside the PDL chain |
 | Strata | mixer's input-only work (STRATA_SIDE_MIXER) | main decode chain | mixer output |
+| hipEngine (Qwen4 prefill) | Shared expert and its gate; recurrence gate and coefficients | Routing and routed experts; QKV projection | Before combining expert outputs; after QKV projection and convolution |
 
 The Muse prefill case shows the one structural condition that made a branch win on H200. Both the CUTLASS grouped
 GEMMs and the small-expert kernel need about 210 KB of shared memory, so they never share an SM. W13 has 576 tiles,
@@ -175,6 +176,9 @@ prediction missed by 10x.
 | Muse decode (alygg77 #2) | H200, earlier base | router/pooler split | 2.132 us (v16s), 3.223 us (v32s), 3.177 us (v32f) slower |
 | Muse decode (alygg77 #2) | H200, earlier base | Marlin expert halves on two streams | up to 35.3 us slower (d16f); d32f 11.9 and 21.8 us slower; broke bit identity |
 | Muse decode (hj loop) | H200, T1 | unpooler co-resident with the MoE (per-SMSP admission, full carveout) | unpooler started at 37.9 us against MoE end 60.9 us, yet S3/T4 ring splits scored .960/.950, dual sparse chains .948, original-MoE W .9755 and packed-input two-slot U1 .990 of baseline |
+
+In [Qwen4 prefill](https://github.com/shisa-ai/hipEngine/blob/d94259d512d31c88f57ba89ba5db4daf60b284a2/benchmarks/experiments/2027-01-01-qwen4-side-queue-C2isFQq0RE6Y.md) on gfx1151, the two overlaps cut a 4,096-token prompt from
+1,028 to 1,005 ms. The 970 ms result also changed expert selection and the attention gate.
 
 Volta's `bdeb5d4` bundles the side stream with four other fixed-cost cuts, so its 58.7 -> 52.7 ms is not the branch
 alone. In Volta's DESIGN.md the side stream as a whole is called neutral in DP at 64 sessions.

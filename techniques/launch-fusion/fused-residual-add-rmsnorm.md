@@ -5,9 +5,10 @@ category: launch-fusion
 secondary_categories:
   - numerics
   - multi-gpu
-summary: >-
-  Add the residual and normalize it in one kernel. If the separate kernels exchange a
-  rounded residual, normalize that same rounded value to preserve their arithmetic.
+summary: Add the residual and normalize in one kernel on the unrounded f32 sum (optionally
+  zero-centred weights, a peer GPU's partial, a row gather and quantized output), instead of
+  separate add and norm launches. If the separate kernels exchange a rounded residual,
+  normalize that same rounded value to preserve their arithmetic.
 hardware:
   - Radeon 8060S (gfx1151)
   - H100 (sm_90a)
@@ -147,6 +148,8 @@ separated.
 
 ## Tradeoffs and pitfalls
 
+- Writing the residual in bf16 while normalizing the f32 sum means the next layer sees a residual rounded once more
+  than the norm did (our reading of the pocket-engine code; no project measured the KL effect of either choice).
 - **Match the store boundary.** Normalizing the unrounded FP32 sum differs from reading
   back a BF16 residual. [Qwen4's prompt mixer](https://github.com/shisa-ai/hipEngine/commit/467f1c666a) exposed this at 40–64 rows when the same
   width could run with or without replay. An earlier request could trigger recording and
