@@ -5,9 +5,9 @@ category: methodology
 secondary_categories:
   - low-level-gpu
 summary: >-
-  Check the compiled kernel for each dispatched shape before timing it. Flag register
-  growth, inspect private memory use and reject spills or stack frames that would
-  prevent the intended replay path from running.
+  Check the compiled kernel for each dispatched shape before timing it. Reject spills and
+  stack frames, which slow a kernel without any compiler error, and flag register growth.
+  On AMD, scratch memory can also rule out retained graph replay.
 hardware:
   - Radeon 8060S (gfx1151)
   - RTX 5090 (sm_120a)

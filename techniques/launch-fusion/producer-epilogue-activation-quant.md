@@ -231,6 +231,10 @@ one wave per 256 values. SwiGLU also used one wave per group. Together these cha
 [cut the graph from 738 to 582 launches](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-producer-handoff-sSSulQ2iB3TE.md)
 and wall time for 42 requests from 48.018 to 47.435 s, with identical quantized bytes.
 
+Removing a launch is not enough. Fusing the attention output gate removed 52 launches either
+way, but [one wave per pair of heads](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-gate-int8-w1-XLqP4EIdSsVQ.md) was slower than the separate quantizer
+(45.733 versus 45.660 s). Eight waves took 45.487 s.
+
 If fusion forces the producer to own more outputs, count the blocks left to run. When the
 [joint gate and up projection wrote INT8 directly](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-swiglu-stats-WebASWRL1twF.md),
 each block had to own all 256 values of a group, leaving 78 blocks per layer. That took 47.184 s,

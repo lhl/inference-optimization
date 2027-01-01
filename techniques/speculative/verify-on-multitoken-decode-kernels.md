@@ -63,6 +63,9 @@ lineage:
     - DeepSeek (DeepInfer, DSpark)
   confidence: high
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-31-gemma4-shared-check-profile-pfRTBcKEsp5g.md
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-nemochonk-flash-exact-pOro2PJ6yKrE.md
+    - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-passes-of-17-to-56-rows-16fTmObXU46V.md
     - https://github.com/shisa-ai/hipEngine/commit/68578a5f59
     - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-29-moe-verify-iOpWWt8aEczw.md
     - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-wide-projections-9-to-16-rows-BHQOC0kA01aA.md
@@ -120,6 +123,26 @@ At 16 rows, 2,048 × 8,192 took 180 → 97 µs, but 2,048 × 512 took 22 → 30 
 Strict kept the row kernels. Above 16 rows, the shared pass uses wide projections and
 experts but still processes the screened output head in groups of 16.
 
+Very wide launches can waste reads on small matrices. In [9–56 row passes](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-passes-of-17-to-56-rows-16fTmObXU46V.md),
+Qwen4 runs matrices of up to 3 MB eight rows at a time because they stay in cache between
+launches. Together with expert kernels extended from 16 to 56 rows, this cut a check of four requests with
+eight rows each from 80.5 to 71.0 ms.
+
+### Price exact agreement
+
+Prefill kernels can be faster for verification but round differently from decode:
+
+- **Gemma 4, gfx1151.** Letting the production profile [check with prefill kernels](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-31-gemma4-shared-check-profile-pfRTBcKEsp5g.md)
+  raised three prompts from 86.3 / 122.2 / 121.4 to 103.8 / 157.9 / 157.0 tok/s. Their text
+  did not change, but 12 of 24 other answers left the plain decoding path, mostly at
+  near ties. In two, the drafted word led 0.68 to 0.32. With exact rows all 24 matched.
+- **NemoChonk Flash, gfx1151.** Above eight rows, [decode kernels in tiles of eight](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-nemochonk-flash-exact-pOro2PJ6yKrE.md)
+  replaced the prefill kernel. Logits identical to plain decoding went from 0 of 27 to 33 of 33
+  at three requests, and a short batch slowed from 1,623 to 1,835 ms.
+
+Offer the exact path as a profile, and check that the serving loop uses the profile's
+kernels. Gemma's loop had ignored it.
+
 ## Why it fits the hardware and the model
 
 On a GPU-resident dense or MoE model, a verify of a few rows reads the same weights as one decode step, so moving
@@ -163,7 +186,7 @@ memory measured 1.2-1.7x on code and math.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/commit/68578a5f59>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-29-moe-verify-iOpWWt8aEczw.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-wide-projections-9-to-16-rows-BHQOC0kA01aA.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-wide-shared-checks-Vwd8se6YjsAq.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-31-gemma4-shared-check-profile-pfRTBcKEsp5g.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-nemochonk-flash-exact-pOro2PJ6yKrE.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-qwen4-passes-of-17-to-56-rows-16fTmObXU46V.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/commit/68578a5f59>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-29-moe-verify-iOpWWt8aEczw.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-wide-projections-9-to-16-rows-BHQOC0kA01aA.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-wide-shared-checks-Vwd8se6YjsAq.md>)
 - [deepseek-ai/DeepInfer](<https://github.com/deepseek-ai/DeepInfer>)
 
 ## Related techniques

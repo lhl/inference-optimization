@@ -125,7 +125,8 @@ first-token latency rose from 0.4 to 0.9 s.
   [Eight DFlash2 blocks](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/generation/qwen4_dflash2.py) took 10.7 ms to propose but added 16.2 ms beyond verification
   once the head read accepted tokens. [Better estimates](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-31-qwen4-draft-prices-H6cH78UwqZuq.md) barely changed throughput:
   at eight requests over HTTP, code rose from 235.6 to 236.5 tok/s and prose fell
-  from 178.6 to 177.0.
+  from 178.6 to 177.0. Without drafts they ran at 183.7 and 181.4, so prose still
+  loses about 2%.
 - **Batch the drafter's independent work too.** [Qwen4 DFlash2](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/benchmarks/experiments/2026-12-30-qwen4-dflash2-blocks-together-0ppSNSPMR7fx.md)
   shares normalization, projections and feed-forward layers but keeps attention, rotation,
   convolution and selection per request. Eight blocks took 12.2 instead of 42.2 ms, yet

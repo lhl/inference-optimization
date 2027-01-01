@@ -48,11 +48,12 @@ projects:
       against exact verification on 10,335 gold tokens and passed 16/16 retrieval questions.
       Greedy tokens can differ. Strict uses ordinary decode arithmetic.
   - project: hipengine
-    status: opt-in
-    date: 2026-12-30
+    status: default
+    date: 2027-01-01
     result: >-
-      gfx1151 Glimmer 1.5: 42 uncached calls took 278.77 s in production versus 145.24 s
-      in fast mode. Fast differed from ordinary greedy decoding on 9 of 14 prompts.
+      gfx1151 Glimmer 1.5 with DFlash2, INT8 against exact checks: loss changed by
+      -0.0023 +/- 0.0025 nats/token over 10,335 tokens; tasks scored 231 against 229 of 244
+      greedy and 233 against 231 sampled. Greedy tokens can differ.
 lineage:
   origin: Q8-style per-block int8 activation quantization comes from llama.cpp's q8_1/q8_K activation
     formats (general knowledge); the 256-value block matching k-quant super-blocks and the finding
@@ -64,6 +65,8 @@ lineage:
     - ggml / llama.cpp (block-quantized activations)
   confidence: medium
   source_urls:
+    - https://github.com/shisa-ai/hipEngine/commit/9b81ea41b8
+    - https://github.com/shisa-ai/hipEngine/blob/dca28b609b3de3ae27612682649537a7902b02a4/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md
     - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-glimmer-fast-gfx1151-UvYiLoAtV7Jf.md
     - https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/generation/muse_glimmer_gguf.py
     - https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/campaigns/GFX1100-GLIMMER-CITRI.md
@@ -140,12 +143,23 @@ The deployed verifier shares a [compact layout](<../quant-weights/lossless-unifo
 with ordinary decode. On gfx1100, [production and fast](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md)
 use INT8 for eligible greedy DFlash requests. Mean loss rose by 0.001320 nats/token on
 10,335 gold tokens; retrieval passed 16/16. Use strict to preserve ordinary arithmetic.
-Requests that need target sampling or logit processing retain it too.
+Requests that sample or use penalties also keep ordinary arithmetic in `production`.
 
-On [gfx1151](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-glimmer-fast-gfx1151-UvYiLoAtV7Jf.md), only `fast` selects the INT8 path. Both profiles passed 16/16 retrieval
-questions, but `fast` differed from ordinary greedy decoding on 9 of 14 prompts;
-`production` matched all 14. The timing comparison changed the weight layout and
-verification tree too, so it does not isolate activation quantization.
+The first integrated version checked a chain of drafts and [lost on ten held-out prompts](https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md#single-layout-verifier),
+67.850 s against 64.012. A [draft tree](<../speculative/token-tree-verification.md>) and the compact
+layout made INT8 pay.
+
+On [gfx1151](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-glimmer-fast-gfx1151-UvYiLoAtV7Jf.md), INT8 checks, the compact layout and a 16-row tree together cut 42 uncached calls
+from 278.77 to 145.24 s. Output differed from ordinary greedy decoding on 9 of 14 prompts.
+The timing does not isolate activation quantization. hipEngine v0.14.0 offered this path only
+in `fast`.
+
+They became the gfx1151 `production` default [after v0.14.0](https://github.com/shisa-ai/hipEngine/commit/9b81ea41b8), for greedy and sampled
+requests, once a [wider gate](https://github.com/shisa-ai/hipEngine/blob/dca28b609b3de3ae27612682649537a7902b02a4/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md#gfx1151-production-gate) passed: loss changed by −0.0023 ± 0.0025
+nats/token against strict over 10,335 tokens, and no task category lost more than one item.
+On ten chat prompts × 64 tokens, greedy decoding rose from 23.0 to 66.1 tok/s and sampled
+from 22.1 to 50.0. With sampling, tokens are drawn from the INT8 logits, so a seed can give
+different text than without drafts. On gfx1100, sampled requests have not passed this gate.
 
 ## Tradeoffs and pitfalls
 
@@ -163,7 +177,7 @@ verification tree too, so it does not isolate activation quantization.
 
 ## References
 
-- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-glimmer-fast-gfx1151-UvYiLoAtV7Jf.md>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/generation/muse_glimmer_gguf.py>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/campaigns/GFX1100-GLIMMER-CITRI.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8-tIe1moLDlWn4.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/kernels/hip_gfx1100/quant/gguf_q4_k_uniform.h>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md>)
+- [shisa-ai/hipEngine](<https://github.com/shisa-ai/hipengine>) — [Citation 1](<https://github.com/shisa-ai/hipEngine/commit/9b81ea41b8>), [Citation 2](<https://github.com/shisa-ai/hipEngine/blob/dca28b609b3de3ae27612682649537a7902b02a4/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md>), [Citation 3](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-glimmer-fast-gfx1151-UvYiLoAtV7Jf.md>), [Citation 4](<https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/hipengine/generation/muse_glimmer_gguf.py>), [Citation 5](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/campaigns/GFX1100-GLIMMER-CITRI.md>), [Citation 6](<https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/model-cards/MODEL-MUSE-GLIMMER-1.5.md>), [Citation 7](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/benchmarks/experiments/2026-12-29-glimmer-int8-tIe1moLDlWn4.md>), [Citation 8](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/hipengine/kernels/hip_gfx1100/quant/gguf_q4_k_uniform.h>), [Citation 9](<https://github.com/shisa-ai/hipEngine/blob/c64280589a02d7fbc02dfd9216a64dc42e8f5ad8/docs/campaigns/GFX1100-GLIMMER-CITRI.md>)
 - [kazuho/citri-museglimmer15-rx7900xtx](<https://github.com/kazuho/citri-museglimmer15-rx7900xtx>)
 
 ## Related techniques

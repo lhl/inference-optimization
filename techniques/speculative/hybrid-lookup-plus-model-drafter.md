@@ -202,7 +202,9 @@ Use match length to decide when a copy can replace a neural draft. On NemoChonk 
 Shorter matches averaged only 2.7 correct tokens. A strong model drafter may do better
 than a short copy. In a [single-request JSON edit](https://github.com/shisa-ai/hipEngine/blob/f9689670043570f68f2448209b5699a4f41b62ef/benchmarks/experiments/2026-12-30-sure-copies-only-2hdAcEDkm5Qj.md), copying four tokens after 12–23
 matching tokens raised the number of checks from 29 to 37 on Qwen4 and 38 on Gemma.
-Requiring 24 matching tokens restored 29 checks on both (one run per arm).
+Requiring 24 matching tokens restored 29 checks on both (one run per arm). Short copies
+still won some prompts: 63.0 versus 61.5 tok/s on Gemma with two prices doubled, and 89.0
+versus 87.5 on a Qwen4 file edit.
 
 The [provider](https://github.com/shisa-ai/hipEngine/blob/a56464c748203afee20c6ee888fe02a77b9c7b75/docs/reference/DRAFTING.md)
 determines how to resume. A stateful head must ingest accepted copies with the corresponding

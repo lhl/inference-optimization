@@ -75,6 +75,11 @@ In [alternating tests](https://github.com/shisa-ai/hipEngine/blob/f9689670043570
 with 1,024 new tokens after a synthetic 32,768-token history, one Laguna global attention
 layer took 373 ms with 4,096 keys per tile, 335 ms with 1,024, then 304–315 ms after
 sharing the conversion. Both 64 and 256 queries per tile were slower than 128.
+
+On the whole model behind 3,072 tokens, all the changes together, padding included, cut
+1,024 rows from 5.15 to 4.11 s and 476 rows from 2.80 to 2.27 s. Wider query tiles of
+512–2,048 rows gained nothing.
+
 Reported relative L2 error against FP64 stayed within `1e-5` for the tested shapes.
 
 ## Tradeoffs and pitfalls
